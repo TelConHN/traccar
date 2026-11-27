@@ -268,6 +268,18 @@ public final class LogAction {
         storeAction(action);
     }
 
+    // El de Comandos masivos: queda además a qué envío pertenece (bulk) y qué comando guardado era
+    // (commandId). Devuelve el registro guardado, con su id, para seguir después la respuesta del equipo.
+    public Action bulkCommand(
+            HttpServletRequest request, long userId, Command command, String description,
+            String status, long queuedCommandId, String error, String bulkKey, long commandId) {
+        Action action = commandAction(request, userId, command, description, status, queuedCommandId, error);
+        action.set("bulk", bulkKey);
+        action.set("commandId", commandId);
+        storeAction(action);
+        return action;
+    }
+
     // El que manda Traccar solo cuando salta una notificación con comando (p. ej. bloquear al salir de una
     // geocerca). Queda a nombre del dueño de la notificación, marcado como automático.
     public void automaticCommand(
@@ -580,7 +592,7 @@ public final class LogAction {
 
     private void storeAction(Action action) {
         try {
-            storage.addObject(action, new Request(new Columns.Exclude("id")));
+            action.setId(storage.addObject(action, new Request(new Columns.Exclude("id"))));
         } catch (StorageException e) {
             LOGGER.warn("Failed to store action {}", action.getActionType());
         }
