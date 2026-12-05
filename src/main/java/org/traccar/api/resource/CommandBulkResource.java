@@ -302,6 +302,9 @@ public class CommandBulkResource extends BaseResource {
             entry.put("protocol", protocolName);
             entry.put("deviceStatus", device.getStatus());
             entry.put("lastUpdate", device.getLastUpdate());
+            // Para los filtros de la página: tipo de vehículo y grupo.
+            entry.put("category", device.getCategory());
+            entry.put("groupId", device.getGroupId());
             entry.put("device", device);
 
             Map<String, String> values = commandValues(command, device);
