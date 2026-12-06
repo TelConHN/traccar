@@ -186,9 +186,12 @@ public class DeviceResource extends BaseObjectResource<Device> {
             }
         }
         Map<Long, List<Map<String, Object>>> result = new HashMap<>();
+        // Un mismo vínculo puede estar repetido en tc_user_device (no hay restricción única): sin
+        // esto el cliente salía varias veces por carro y los conteos de los filtros se inflaban.
+        Set<String> seen = new HashSet<>();
         for (var permission : storage.getPermissions(User.class, Device.class)) {
             User user = users.get(permission.getOwnerId());
-            if (user != null) {
+            if (user != null && seen.add(permission.getPropertyId() + ":" + user.getId())) {
                 Map<String, Object> owner = new LinkedHashMap<>();
                 owner.put("id", user.getId());
                 owner.put("name", user.getName());
