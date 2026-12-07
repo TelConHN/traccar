@@ -92,6 +92,7 @@ public final class LogAction {
     private static final String ACTION_SPEED_LIMIT = "speedLimit";
     private static final String ACTION_REMOVE_POSITIONS = "removePositions";
     private static final String ACTION_SHARE = "share";
+    private static final String ACTION_UNSHARE = "unshare";
     private static final String ACTION_PASSWORD_RESET = "passwordReset";
     private static final String ACTION_PASSWORD_UPDATE = "passwordUpdate";
     private static final String ACTION_MESSAGE = "message";
@@ -345,7 +346,19 @@ public final class LogAction {
 
     // Enlace para ver un carro o grupo sin cuenta.
     public void share(HttpServletRequest request, long userId, Class<?> clazz, long objectId, Date expiration) {
-        Action action = newAction(request, userId, ACTION_SHARE);
+        logShareAction(request, ACTION_SHARE, userId, clazz, objectId, expiration);
+    }
+
+    // Enlace quitado. Por dentro es un usuario temporal, pero se registra sobre el carro o grupo
+    // para que no parezca que se borró una cuenta real.
+    public void unshare(HttpServletRequest request, long userId, Class<?> clazz, long objectId, Date expiration) {
+        logShareAction(request, ACTION_UNSHARE, userId, clazz, objectId, expiration);
+    }
+
+    private void logShareAction(
+            HttpServletRequest request, String actionType, long userId, Class<?> clazz, long objectId,
+            Date expiration) {
+        Action action = newAction(request, userId, actionType);
         action.setObjectType(Introspector.decapitalize(clazz.getSimpleName()));
         action.setObjectId(objectId);
         if (expiration != null) {
