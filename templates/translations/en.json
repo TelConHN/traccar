@@ -533,6 +533,7 @@
     "alarmPowerCut": "Power Cut",
     "alarmPowerRestored": "Power Restored",
     "alarmLowVoltage": "Low voltage",
+    "alarmLowFuel": "Low fuel",
     "alarmPowerDisconnected": "Battery disconnected",
     "alarmPowerReconnected": "Battery reconnected",
     "alarmJamming": "Jamming",

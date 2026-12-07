@@ -404,6 +404,24 @@ public final class Keys {
             0.0);
 
     /**
+     * Derive ignition from the power supply voltage instead of the device's ACC input (generators, trackers without
+     * an ignition wire). See IgnitionVoltageHandler.
+     */
+    public static final ConfigKey<Boolean> PROCESSING_IGNITION_BY_VOLTAGE = new BooleanConfigKey(
+            "ignitionByVoltage",
+            List.of(KeyType.DEVICE),
+            false);
+
+    /**
+     * Power voltage (in volts) at or above which ignition is on when ignitionByVoltage is enabled. The default is
+     * the iStartek command 716 default (protocol V2.3). Use around 27 for 24 V systems.
+     */
+    public static final ConfigKey<Double> PROCESSING_IGNITION_VOLTAGE = new DoubleConfigKey(
+            "ignitionVoltage",
+            List.of(KeyType.DEVICE),
+            13.7);
+
+    /**
      * Vehicle voltage (power attribute, in volts) below which a lowVoltage alarm is generated, for devices that do
      * not send their own low battery alarm. Use around 23 for 24 V trucks. Zero disables voltage alarms.
      */
@@ -418,6 +436,15 @@ public final class Keys {
      */
     public static final ConfigKey<Double> EVENT_FUEL_INCREASE_THRESHOLD = new DoubleConfigKey(
             "fuelIncreaseThreshold",
+            List.of(KeyType.SERVER, KeyType.DEVICE),
+            0.0);
+
+    /**
+     * Fuel level (fuelLevel attribute, in percent) below which a lowFuel alarm is generated. Zero disables it.
+     * See FuelLowEventHandler.
+     */
+    public static final ConfigKey<Double> EVENT_FUEL_LOW_THRESHOLD = new DoubleConfigKey(
+            "fuelLowThreshold",
             List.of(KeyType.SERVER, KeyType.DEVICE),
             0.0);
 

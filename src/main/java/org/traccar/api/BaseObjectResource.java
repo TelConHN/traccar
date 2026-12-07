@@ -84,6 +84,7 @@ public abstract class BaseObjectResource<T extends BaseModel> extends BaseResour
     public Response add(T entity) throws Exception {
         permissionsService.checkEdit(getUserId(), entity, true, false);
         if (permissionsService.notAdmin(getUserId())) {
+            ClientRestrictions.checkNotification(entity, null);
             ClientRestrictions.keepProtected(entity, null);
         }
 
@@ -118,6 +119,7 @@ public abstract class BaseObjectResource<T extends BaseModel> extends BaseResour
                 new Columns.All(), new Condition.Equals("id", entity.getId())));
         // Lo que habilita la administración (reportes, módulos, límite…) se queda como estaba.
         if (permissionsService.notAdmin(getUserId())) {
+            ClientRestrictions.checkNotification(entity, stored);
             ClientRestrictions.keepProtected(entity, stored);
         }
 
@@ -185,6 +187,9 @@ public abstract class BaseObjectResource<T extends BaseModel> extends BaseResour
 
         T stored = storage.getObject(baseClass, new Request(
                 new Columns.All(), new Condition.Equals("id", id)));
+        if (permissionsService.notAdmin(getUserId())) {
+            ClientRestrictions.checkNotification(null, stored);
+        }
         storage.removeObject(baseClass, new Request(new Condition.Equals("id", id)));
         cacheManager.invalidateObject(true, baseClass, id, ObjectOperation.DELETE);
 

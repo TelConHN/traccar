@@ -36,6 +36,7 @@ import org.traccar.handler.GeocoderHandler;
 import org.traccar.handler.GeofenceHandler;
 import org.traccar.handler.GeolocationHandler;
 import org.traccar.handler.HemisphereHandler;
+import org.traccar.handler.IgnitionVoltageHandler;
 import org.traccar.handler.MapMatcherHandler;
 import org.traccar.handler.MotionHandler;
 import org.traccar.handler.OutdatedHandler;
@@ -50,6 +51,7 @@ import org.traccar.handler.events.BehaviorEventHandler;
 import org.traccar.handler.events.CommandResultEventHandler;
 import org.traccar.handler.events.DriverEventHandler;
 import org.traccar.handler.events.FuelEventHandler;
+import org.traccar.handler.events.FuelLowEventHandler;
 import org.traccar.handler.events.GeofenceEventHandler;
 import org.traccar.handler.events.IgnitionEventHandler;
 import org.traccar.handler.events.MaintenanceEventHandler;
@@ -108,6 +110,7 @@ public class ProcessingHandler extends ChannelInboundHandlerAdapter implements B
                 TimeHandler.class,
                 GeolocationHandler.class,
                 HemisphereHandler.class,
+                IgnitionVoltageHandler.class,
                 MapMatcherHandler.class,
                 DistanceHandler.class,
                 FilterHandler.class,
@@ -134,6 +137,7 @@ public class ProcessingHandler extends ChannelInboundHandlerAdapter implements B
                 OverspeedEventHandler.class,
                 BehaviorEventHandler.class,
                 FuelEventHandler.class,
+                FuelLowEventHandler.class,
                 MotionEventHandler.class,
                 GeofenceEventHandler.class,
                 ProximityEventHandler.class,

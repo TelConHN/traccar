@@ -6,6 +6,7 @@ import org.apache.velocity.Template;
 import org.apache.velocity.VelocityContext;
 import org.apache.velocity.app.VelocityEngine;
 import org.junit.jupiter.api.Test;
+import org.traccar.handler.events.FuelLowEventHandler;
 import org.traccar.handler.events.VoltageEventHandler;
 import org.traccar.model.Device;
 import org.traccar.model.Event;
@@ -25,6 +26,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 public class AlarmTemplateTest {
 
     private static String digest(String language, String alarm, Double power) throws Exception {
+        Map<String, Object> attributes = power != null ? Map.of(Position.KEY_POWER, power) : Map.of();
+        return digestWith(language, alarm, attributes);
+    }
+
+    private static String digestWith(String language, String alarm, Map<String, Object> attributes) throws Exception {
         Properties properties = new Properties();
         properties.setProperty("resource.loader.file.path", "templates/");
         VelocityEngine engine = new VelocityEngine();
@@ -36,9 +42,7 @@ public class AlarmTemplateTest {
         device.setName("Ford Explorer JDG5705");
         Event event = new Event(Event.TYPE_ALARM, 1);
         event.set(Position.KEY_ALARM, alarm);
-        if (power != null) {
-            event.set(Position.KEY_POWER, power);
-        }
+        event.getAttributes().putAll(attributes);
 
         VelocityContext context = new VelocityContext();
         context.put("translations", translations);
@@ -60,6 +64,14 @@ public class AlarmTemplateTest {
                 digest("es", VoltageEventHandler.ALARM_LOW_VOLTAGE, 11.2));
         // Las alarmas del equipo no llevan voltaje: lo que mande en "power" no es necesariamente la batería.
         assertEquals("🚨 Ford Explorer JDG5705: Energía desconectada", digest("es", Position.ALARM_POWER_CUT, 12.4));
+    }
+
+    @Test
+    public void testLowFuelShowsLevel() throws Exception {
+        assertEquals("🚨 Ford Explorer JDG5705: Combustible bajo (13.5 %, 54.0 L)", digestWith("es",
+                FuelLowEventHandler.ALARM_LOW_FUEL, Map.of(Position.KEY_FUEL_LEVEL, 13.5, Position.KEY_FUEL, 54.0)));
+        assertEquals("🚨 Ford Explorer JDG5705: Combustible bajo (9.0 %)", digestWith("es",
+                FuelLowEventHandler.ALARM_LOW_FUEL, Map.of(Position.KEY_FUEL_LEVEL, 9.0)));
     }
 
     @Test

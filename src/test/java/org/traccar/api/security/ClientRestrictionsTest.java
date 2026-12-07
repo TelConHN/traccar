@@ -2,11 +2,14 @@ package org.traccar.api.security;
 
 import org.junit.jupiter.api.Test;
 import org.traccar.model.Device;
+import org.traccar.model.Event;
+import org.traccar.model.Notification;
 import org.traccar.model.User;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class ClientRestrictionsTest {
@@ -78,6 +81,63 @@ public class ClientRestrictionsTest {
         assertNull(device.getAttributes().get("transporte"));
         assertNull(device.getAttributes().get("speedLimit"));
         assertEquals("red", device.getString("color"));
+    }
+
+    @Test
+    public void testClientCannotChangeIgnitionOrFuelSetup() {
+        Device stored = new Device();
+        stored.set("ignitionByVoltage", true);
+        stored.set("ignitionVoltage", 13.3);
+        stored.set("fuelSensorCurve", "0:0,100:400");
+        Device sent = new Device();
+        sent.set("ignitionByVoltage", false);
+        sent.set("ignitionVoltage", 11.0);
+        sent.set("fuelSensorCurve", "0:0,100:900");
+        sent.set("fuelDropThreshold", 1.0);
+        ClientRestrictions.keepProtected(sent, stored);
+        assertTrue(sent.getBoolean("ignitionByVoltage"));
+        assertEquals(13.3, sent.getDouble("ignitionVoltage"));
+        assertEquals("0:0,100:400", sent.getString("fuelSensorCurve"));
+        assertNull(sent.getAttributes().get("fuelDropThreshold"));
+    }
+
+    private static Notification notification(String type, String alarms, boolean managed) {
+        Notification notification = new Notification();
+        notification.setType(type);
+        if (alarms != null) {
+            notification.set("alarms", alarms);
+        }
+        if (managed) {
+            notification.set(ClientRestrictions.KEY_MANAGED, true);
+        }
+        return notification;
+    }
+
+    @Test
+    public void testClientCannotTouchManagedNotifications() {
+        Notification managed = notification(Event.TYPE_ALARM, "lowFuel", true);
+        assertThrows(SecurityException.class, () -> ClientRestrictions.checkNotification(null, managed));
+        assertThrows(SecurityException.class, () -> ClientRestrictions.checkNotification(
+                notification(Event.TYPE_GEOFENCE_ENTER, null, false), managed));
+    }
+
+    @Test
+    public void testClientCannotCreateFuelNotifications() {
+        assertThrows(SecurityException.class, () -> ClientRestrictions.checkNotification(
+                notification(Event.TYPE_DEVICE_FUEL_DROP, null, false), null));
+        assertThrows(SecurityException.class, () -> ClientRestrictions.checkNotification(
+                notification(Event.TYPE_ALARM, "sos,lowFuel", false), null));
+        // Sus otros avisos los sigue manejando él.
+        ClientRestrictions.checkNotification(notification(Event.TYPE_ALARM, "sos,powerCut", false), null);
+        ClientRestrictions.checkNotification(notification(Event.TYPE_IGNITION_ON, null, false),
+                notification(Event.TYPE_IGNITION_ON, null, false));
+    }
+
+    @Test
+    public void testClientCannotMarkNotificationAsManaged() {
+        Notification sent = notification(Event.TYPE_IGNITION_ON, null, true);
+        ClientRestrictions.keepProtected(sent, notification(Event.TYPE_IGNITION_ON, null, false));
+        assertFalse(sent.getBoolean(ClientRestrictions.KEY_MANAGED));
     }
 
 }

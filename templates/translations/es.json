@@ -533,6 +533,7 @@
     "alarmPowerCut": "Energía desconectada",
     "alarmPowerRestored": "Energía restaurada",
     "alarmLowVoltage": "Voltaje bajo",
+    "alarmLowFuel": "Combustible bajo",
     "alarmPowerDisconnected": "Batería desconectada",
     "alarmPowerReconnected": "Batería reconectada",
     "alarmJamming": "Interferencia",

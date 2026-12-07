@@ -25,6 +25,7 @@ import org.traccar.model.UserRestrictions;
 import org.traccar.reports.CombinedReportProvider;
 import org.traccar.reports.DevicesReportProvider;
 import org.traccar.reports.EventsReportProvider;
+import org.traccar.reports.FuelReportProvider;
 import org.traccar.reports.GeofenceReportProvider;
 import org.traccar.reports.RouteReportProvider;
 import org.traccar.reports.StopsReportProvider;
@@ -33,6 +34,7 @@ import org.traccar.reports.TripsReportProvider;
 import org.traccar.reports.common.ReportExecutor;
 import org.traccar.reports.common.ReportMailer;
 import org.traccar.reports.model.CombinedReportItem;
+import org.traccar.reports.model.FuelReportItem;
 import org.traccar.reports.model.GeofenceReportItem;
 import org.traccar.reports.model.StopReportItem;
 import org.traccar.reports.model.SummaryReportItem;
@@ -73,6 +75,9 @@ public class ReportResource extends SimpleObjectResource<Report> {
 
     @Inject
     private EventsReportProvider eventsReportProvider;
+
+    @Inject
+    private FuelReportProvider fuelReportProvider;
 
     @Inject
     private GeofenceReportProvider geofenceReportProvider;
@@ -281,6 +286,42 @@ public class ReportResource extends SimpleObjectResource<Report> {
             @QueryParam("daily") boolean daily,
             @PathParam("type") String type) throws StorageException {
         return getSummaryExcel(deviceIds, groupIds, from, to, daily, type.equals("mail"));
+    }
+
+    // Informe de Combustible: un renglón por unidad y por día (ver FuelReportProvider).
+    @Path("fuel")
+    @GET
+    public Collection<FuelReportItem> getFuel(
+            @QueryParam("deviceId") List<Long> deviceIds,
+            @QueryParam("groupId") List<Long> groupIds,
+            @QueryParam("from") Date from,
+            @QueryParam("to") Date to) throws StorageException {
+        permissionsService.checkReport(getUserId(), "fuel");
+        actionLogger.report(request, getUserId(), false, "fuel", from, to, deviceIds, groupIds);
+        return fuelReportProvider.getObjects(getUserId(), deviceIds, groupIds, from, to);
+    }
+
+    // unit: L (por defecto), gal o pct, la misma que el cliente eligió en la pantalla.
+    @Path("fuel/xlsx")
+    @GET
+    @Produces(EXCEL)
+    public Response getFuelExcel(
+            @QueryParam("deviceId") List<Long> deviceIds,
+            @QueryParam("groupId") List<Long> groupIds,
+            @QueryParam("from") Date from,
+            @QueryParam("to") Date to,
+            @QueryParam("unit") String unit) throws StorageException {
+        permissionsService.checkReport(getUserId(), "fuel");
+        actionLogger.report(request, getUserId(), false, "fuel", from, to, deviceIds, groupIds);
+        StreamingOutput stream = output -> {
+            try {
+                fuelReportProvider.getExcel(output, getUserId(), deviceIds, groupIds, from, to, unit);
+            } catch (StorageException e) {
+                throw new WebApplicationException(e);
+            }
+        };
+        return Response.ok(stream)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=combustible.xlsx").build();
     }
 
     @Path("trips")

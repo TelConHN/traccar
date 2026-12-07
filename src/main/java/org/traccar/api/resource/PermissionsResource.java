@@ -17,12 +17,14 @@
 package org.traccar.api.resource;
 
 import org.traccar.api.BaseResource;
+import org.traccar.api.security.ClientRestrictions;
 import org.traccar.helper.LogAction;
 import org.traccar.model.BaseModel;
 import org.traccar.model.Device;
 import org.traccar.model.Geofence;
 import org.traccar.model.Group;
 import org.traccar.model.LinkedDevice;
+import org.traccar.model.Notification;
 import org.traccar.model.Permission;
 import org.traccar.model.User;
 import org.traccar.model.UserRestrictions;
@@ -75,6 +77,11 @@ public class PermissionsResource extends BaseResource {
         if (permissionsService.notAdmin(getUserId())) {
             permissionsService.checkPermission(permission.getOwnerClass(), getUserId(), permission.getOwnerId());
             permissionsService.checkPermission(permission.getPropertyClass(), getUserId(), permission.getPropertyId());
+            // Las notificaciones que maneja Telcon no se vinculan ni se desvinculan desde la cuenta del cliente.
+            if (permission.getPropertyClass() == Notification.class) {
+                ClientRestrictions.checkNotification(null, storage.getObject(Notification.class, new Request(
+                        new Columns.All(), new Condition.Equals("id", permission.getPropertyId()))));
+            }
         }
     }
 

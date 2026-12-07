@@ -17,7 +17,9 @@ package org.traccar.api.security;
 
 import org.traccar.model.BaseModel;
 import org.traccar.model.Device;
+import org.traccar.model.Event;
 import org.traccar.model.ExtendedModel;
+import org.traccar.model.Notification;
 import org.traccar.model.User;
 
 import java.util.Arrays;
@@ -34,6 +36,10 @@ import java.util.Set;
 public final class ClientRestrictions {
 
     public static final String KEY_ALLOWED_REPORTS = "allowedReports";
+    // Notificación que maneja Telcon (avisos de combustible): el cliente la ve y le llega, pero no la cambia.
+    public static final String KEY_MANAGED = "gestionTelcon";
+    private static final Set<String> FUEL_TYPES = Set.of(Event.TYPE_DEVICE_FUEL_DROP, Event.TYPE_DEVICE_FUEL_INCREASE);
+    private static final String ALARM_LOW_FUEL = "lowFuel";
 
     // Sin el atributo (nunca se configuró) el cliente entraba directo al recorrido: el menú lo
     // mandaba ahí. Se conserva para no quitárselo a nadie al activar el control en el servidor.
@@ -59,7 +65,21 @@ public final class ClientRestrictions {
                     "demo",
                     "speedLimit",
                     "speedLimitSupported",
-                    "speedLimitCommand"));
+                    "speedLimitCommand",
+                    // Encendido por voltaje (IgnitionVoltageHandler): lo fija Telcon al instalar.
+                    "ignitionByVoltage",
+                    "ignitionVoltage",
+                    // Calibración del sensor de combustible (FuelSensorHandler) y avisos de combustible.
+                    "fuelSensorCurve",
+                    "fuelSensorDeadZone",
+                    "fuelSensorInput",
+                    "fuelSensorMedian",
+                    "fuelSensorOffset",
+                    "fuelSensorScale",
+                    "fuelDropThreshold",
+                    "fuelIncreaseThreshold",
+                    "fuelLowThreshold"),
+            Notification.class, Set.of(KEY_MANAGED));
 
     private ClientRestrictions() {
     }
@@ -75,6 +95,31 @@ public final class ClientRestrictions {
                 ? DEFAULT_REPORTS
                 : Set.copyOf(Arrays.asList(value.toString().split(",")));
         return Arrays.stream(reports).anyMatch(allowed::contains);
+    }
+
+    public static boolean isManaged(BaseModel object) {
+        return object instanceof Notification notification && notification.getBoolean(KEY_MANAGED);
+    }
+
+    private static boolean isFuel(Notification notification) {
+        if (FUEL_TYPES.contains(notification.getType())) {
+            return true;
+        }
+        String alarms = notification.getString("alarms");
+        return Event.TYPE_ALARM.equals(notification.getType()) && alarms != null
+                && Arrays.asList(alarms.split(",")).contains(ALARM_LOW_FUEL);
+    }
+
+    // Para una cuenta que no es administradora. Los avisos de combustible los maneja Telcon: el cliente no edita
+    // ni borra los suyos (stored) y tampoco crea otros de combustible (entity). Lo pidió el dueño el 7 dic 2026:
+    // «el cliente nos lo solicita a nosotros, en ningún momento puede cambiar».
+    public static void checkNotification(BaseModel entity, BaseModel stored) {
+        if (isManaged(stored)) {
+            throw new SecurityException("Notification managed by administration");
+        }
+        if (entity instanceof Notification notification && isFuel(notification)) {
+            throw new SecurityException("Fuel notifications are managed by administration");
+        }
     }
 
     // stored == null: es nuevo, los protegidos simplemente no se aceptan.

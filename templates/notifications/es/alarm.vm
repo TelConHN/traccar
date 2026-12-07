@@ -4,6 +4,8 @@
 #if(!$alarmName)#set($alarmName = $alarmKey)#end
 ## Alarmas de VoltageEventHandler: el voltaje medido dice qué tan grave es.
 #if($alarmKey == 'lowVoltage' || $alarmKey == 'powerDisconnected' || $alarmKey == 'powerReconnected')#set($alarmName = "$alarmName ($event.getDouble('power') V)")#end
+## FuelLowEventHandler: el porcentaje y los litros que quedan.
+#if($alarmKey == 'lowFuel')#set($alarmName = "$alarmName ($event.getDouble('fuelLevel') %")#if($event.hasAttribute('fuel'))#set($alarmName = "$alarmName, $event.getDouble('fuel') L")#end#set($alarmName = "$alarmName)")#end
 #set($digest = "🚨 $device.name: $alarmName")
 <!DOCTYPE html>
 <html>
