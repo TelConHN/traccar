@@ -17,10 +17,14 @@
 package org.traccar.api.resource;
 
 import org.traccar.api.SimpleObjectResource;
+import org.traccar.api.security.ClientRestrictions;
 import org.traccar.helper.LogAction;
+import org.traccar.helper.model.DeviceUtil;
+import org.traccar.model.Device;
 import org.traccar.model.Event;
 import org.traccar.model.Position;
 import org.traccar.model.Report;
+import org.traccar.model.User;
 import org.traccar.model.UserRestrictions;
 import org.traccar.reports.CombinedReportProvider;
 import org.traccar.reports.DevicesReportProvider;
@@ -127,6 +131,20 @@ public class ReportResource extends SimpleObjectResource<Report> {
         }
     }
 
+    // «Sin recorrido» del panel (ClientRestrictions.KEY_NO_HISTORY): la ruta y el combinado devuelven los mismos
+    // puntos que la repetición de rutas, así que un vehículo marcado tampoco sale por aquí.
+    private void checkHistory(List<Long> deviceIds, List<Long> groupIds) throws StorageException {
+        User user = permissionsService.getUser(getUserId());
+        if (user.getAdministrator()) {
+            return;
+        }
+        for (Device device : DeviceUtil.getAccessibleDevices(storage, getUserId(), deviceIds, groupIds)) {
+            if (ClientRestrictions.deniedFor(user, device, ClientRestrictions.KEY_NO_HISTORY)) {
+                throw new SecurityException("Disabled by administration");
+            }
+        }
+    }
+
     @Path("combined")
     @GET
     public Collection<CombinedReportItem> getCombined(
@@ -135,6 +153,7 @@ public class ReportResource extends SimpleObjectResource<Report> {
             @QueryParam("from") Date from,
             @QueryParam("to") Date to) throws StorageException {
         permissionsService.checkReport(getUserId(), "combined");
+        checkHistory(deviceIds, groupIds);
         actionLogger.report(request, getUserId(), false, "combined", from, to, deviceIds, groupIds);
         return combinedReportProvider.getObjects(getUserId(), deviceIds, groupIds, from, to);
     }
@@ -147,6 +166,7 @@ public class ReportResource extends SimpleObjectResource<Report> {
             @QueryParam("from") Date from,
             @QueryParam("to") Date to) throws StorageException {
         permissionsService.checkReport(getUserId(), "route", "chart");
+        checkHistory(deviceIds, groupIds);
         actionLogger.report(request, getUserId(), false, "route", from, to, deviceIds, groupIds);
         return routeReportProvider.getObjects(getUserId(), deviceIds, groupIds, from, to);
     }
@@ -161,6 +181,7 @@ public class ReportResource extends SimpleObjectResource<Report> {
             @QueryParam("to") Date to,
             @QueryParam("mail") boolean mail) throws StorageException {
         permissionsService.checkReport(getUserId(), "route", "chart");
+        checkHistory(deviceIds, groupIds);
         return executeReport(getUserId(), mail, stream -> {
             actionLogger.report(request, getUserId(), false, "route", from, to, deviceIds, groupIds);
             routeReportProvider.getExcel(stream, getUserId(), deviceIds, groupIds, from, to);

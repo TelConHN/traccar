@@ -140,4 +140,42 @@ public class ClientRestrictionsTest {
         assertFalse(sent.getBoolean(ClientRestrictions.KEY_MANAGED));
     }
 
+    @Test
+    public void testFeatureDeniedByAccountOrDevice() {
+        String key = ClientRestrictions.KEY_NO_COMMANDS;
+        Device free = new Device();
+        Device blocked = new Device();
+        blocked.set(key, true);
+
+        User user = client(null);
+        assertFalse(ClientRestrictions.deniedFor(user, free, key));
+        assertTrue(ClientRestrictions.deniedFor(user, blocked, key));
+        assertFalse(ClientRestrictions.deniedFor(user, null, key));
+        assertFalse(ClientRestrictions.deniedFor(user, blocked, ClientRestrictions.KEY_NO_HISTORY));
+
+        user.set(key, true);
+        assertTrue(ClientRestrictions.deniedFor(user, free, key));
+        assertTrue(ClientRestrictions.deniedFor(user, null, key));
+
+        user.setAdministrator(true);
+        assertFalse(ClientRestrictions.deniedFor(user, blocked, key));
+    }
+
+    @Test
+    public void testClientCannotLiftItsOwnRestrictions() {
+        User stored = client(null);
+        stored.set(ClientRestrictions.KEY_NO_HISTORY, true);
+        User sent = client(null);
+        sent.set(ClientRestrictions.KEY_NO_COMMANDS, true);
+        ClientRestrictions.keepProtected(sent, stored);
+        assertTrue(sent.getBoolean(ClientRestrictions.KEY_NO_HISTORY));
+        assertFalse(sent.hasAttribute(ClientRestrictions.KEY_NO_COMMANDS));
+
+        Device storedDevice = new Device();
+        storedDevice.set(ClientRestrictions.KEY_NO_COMMANDS, true);
+        Device sentDevice = new Device();
+        ClientRestrictions.keepProtected(sentDevice, storedDevice);
+        assertTrue(sentDevice.getBoolean(ClientRestrictions.KEY_NO_COMMANDS));
+    }
+
 }

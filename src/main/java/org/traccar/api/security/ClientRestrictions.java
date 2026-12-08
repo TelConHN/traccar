@@ -41,6 +41,13 @@ public final class ClientRestrictions {
     private static final Set<String> FUEL_TYPES = Set.of(Event.TYPE_DEVICE_FUEL_DROP, Event.TYPE_DEVICE_FUEL_INCREASE);
     private static final String ALARM_LOW_FUEL = "lowFuel";
 
+    // Lo que la administración le quita a un cliente desde el panel («Permisos en la app»). Va en la
+    // cuenta (todos sus vehículos) o en el vehículo (todas las cuentas de cliente que lo ven); pesa
+    // cualquiera de los dos. Sin recorrido: ni la repetición de rutas ni el historial de posiciones
+    // de ese vehículo, que son los mismos puntos. Sin comandos: no envía ninguno, ni los guardados.
+    public static final String KEY_NO_HISTORY = "sinRecorrido";
+    public static final String KEY_NO_COMMANDS = "sinComandos";
+
     // Sin el atributo (nunca se configuró) el cliente entraba directo al recorrido: el menú lo
     // mandaba ahí. Se conserva para no quitárselo a nadie al activar el control en el servidor.
     private static final Set<String> DEFAULT_REPORTS = Set.of("replay");
@@ -50,6 +57,8 @@ public final class ClientRestrictions {
     private static final Map<Class<? extends BaseModel>, Set<String>> PROTECTED = Map.of(
             User.class, Set.of(
                     KEY_ALLOWED_REPORTS,
+                    KEY_NO_HISTORY,
+                    KEY_NO_COMMANDS,
                     "speedLimitEnabled",
                     "anunciosEnabled",
                     // Permiso de la CUENTA para bloquear el motor (lo lee admin-api en tc_users).
@@ -58,6 +67,8 @@ public final class ClientRestrictions {
                     "billingLink",
                     "data.positionRetentionDays"),
             Device.class, Set.of(
+                    KEY_NO_HISTORY,
+                    KEY_NO_COMMANDS,
                     "rutas",
                     "transporte",
                     "transporteVelocidad",
@@ -95,6 +106,12 @@ public final class ClientRestrictions {
                 ? DEFAULT_REPORTS
                 : Set.copyOf(Arrays.asList(value.toString().split(",")));
         return Arrays.stream(reports).anyMatch(allowed::contains);
+    }
+
+    // device puede ser null (comando a un grupo): entonces solo cuenta lo de la cuenta.
+    public static boolean deniedFor(User user, Device device, String key) {
+        return !user.getAdministrator()
+                && (user.getBoolean(key) || device != null && device.getBoolean(key));
     }
 
     public static boolean isManaged(BaseModel object) {

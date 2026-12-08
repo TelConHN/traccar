@@ -99,6 +99,21 @@ public class PermissionsService {
         }
     }
 
+    // «Permisos en la app» del panel: sin recorrido o sin comandos, en la cuenta o en el vehículo
+    // (ClientRestrictions.KEY_NO_HISTORY / KEY_NO_COMMANDS). deviceId 0: solo se mira la cuenta.
+    public void checkDeviceFeature(long userId, long deviceId, String key) throws StorageException, SecurityException {
+        User current = getUser(userId);
+        if (current.getAdministrator()) {
+            return;
+        }
+        Device device = deviceId > 0
+                ? storage.getObject(Device.class, new Request(new Columns.All(), new Condition.Equals("id", deviceId)))
+                : null;
+        if (ClientRestrictions.deniedFor(current, device, key)) {
+            throw new SecurityException("Disabled by administration");
+        }
+    }
+
     // Además de "Deshabilitar informes", el reporte tiene que estar entre los que la administración
     // le marcó a la cuenta (ver ClientRestrictions). Antes eso solo escondía el menú.
     public void checkReport(long userId, String... reports) throws StorageException, SecurityException {

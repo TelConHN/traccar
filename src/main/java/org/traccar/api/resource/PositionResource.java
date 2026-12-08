@@ -16,6 +16,7 @@
 package org.traccar.api.resource;
 
 import org.traccar.api.BaseResource;
+import org.traccar.api.security.ClientRestrictions;
 import org.traccar.config.Config;
 import org.traccar.config.Keys;
 import org.traccar.helper.LogAction;
@@ -104,6 +105,7 @@ public class PositionResource extends BaseResource {
             if (from != null && to != null) {
                 // Historial por fechas: lo piden el recorrido (replay) y el reporte de Posiciones.
                 permissionsService.checkReport(getUserId(), HISTORY_REPORTS);
+                permissionsService.checkDeviceFeature(getUserId(), deviceId, ClientRestrictions.KEY_NO_HISTORY);
 
                 // Solo una geocerca que el usuario puede ver (oficial 6d8de5307). Los administradores ven todas,
                 // así que a ellos no se les exige el vínculo directo con la geocerca.
@@ -192,6 +194,7 @@ public class PositionResource extends BaseResource {
             @QueryParam("from") Date from, @QueryParam("to") Date to) throws StorageException {
         permissionsService.checkPermission(Device.class, getUserId(), deviceId);
         permissionsService.checkReport(getUserId(), HISTORY_REPORTS);
+        permissionsService.checkDeviceFeature(getUserId(), deviceId, ClientRestrictions.KEY_NO_HISTORY);
         StreamingOutput stream = output -> {
             try {
                 if (extension.equals("kmz")) {
@@ -222,6 +225,7 @@ public class PositionResource extends BaseResource {
             @QueryParam("from") Date from, @QueryParam("to") Date to) throws StorageException {
         permissionsService.checkPermission(Device.class, getUserId(), deviceId);
         permissionsService.checkReport(getUserId(), HISTORY_REPORTS);
+        permissionsService.checkDeviceFeature(getUserId(), deviceId, ClientRestrictions.KEY_NO_HISTORY);
         StreamingOutput stream = output -> {
             try {
                 csvExportProvider.generate(output, getUserId(), deviceId, geofenceId, from, to);
@@ -241,6 +245,7 @@ public class PositionResource extends BaseResource {
             @QueryParam("from") Date from, @QueryParam("to") Date to) throws StorageException {
         permissionsService.checkPermission(Device.class, getUserId(), deviceId);
         permissionsService.checkReport(getUserId(), HISTORY_REPORTS);
+        permissionsService.checkDeviceFeature(getUserId(), deviceId, ClientRestrictions.KEY_NO_HISTORY);
         StreamingOutput stream = output -> {
             try {
                 gpxExportProvider.generate(output, deviceId, geofenceId, from, to);

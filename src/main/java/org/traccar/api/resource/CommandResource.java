@@ -22,6 +22,7 @@ import org.slf4j.LoggerFactory;
 import org.traccar.BaseProtocol;
 import org.traccar.ServerManager;
 import org.traccar.api.ExtendedObjectResource;
+import org.traccar.api.security.ClientRestrictions;
 import org.traccar.command.CommandSender;
 import org.traccar.command.CommandSenderManager;
 import org.traccar.database.CommandsManager;
@@ -132,11 +133,23 @@ public class CommandResource extends ExtendedObjectResource<Command> {
             permissionsService.checkRestriction(getUserId(), UserRestrictions::getLimitCommands);
         }
 
+        // «Sin comandos» del panel. El video de las cámaras también va por un comando (StreamPage),
+        // pero es ver, no mandarle algo al equipo: no se corta con esto.
+        boolean video = entity.getType() != null && entity.getType().startsWith("video");
+        if (!video) {
+            permissionsService.checkDeviceFeature(
+                    getUserId(), groupId > 0 ? 0 : entity.getDeviceId(), ClientRestrictions.KEY_NO_COMMANDS);
+        }
+
         if (groupId > 0) {
             permissionsService.checkPermission(Group.class, getUserId(), groupId);
             var devices = DeviceUtil.getAccessibleDevices(storage, getUserId(), List.of(), List.of(groupId));
+            User user = permissionsService.getUser(getUserId());
             List<QueuedCommand> queuedCommands = new ArrayList<>();
             for (Device device : devices) {
+                if (!video && ClientRestrictions.deniedFor(user, device, ClientRestrictions.KEY_NO_COMMANDS)) {
+                    continue;
+                }
                 Command command = QueuedCommand.fromCommand(entity).toCommand();
                 command.setDeviceId(device.getId());
                 QueuedCommand queuedCommand = sendAndLog(command, groupId, entity.getDescription());
