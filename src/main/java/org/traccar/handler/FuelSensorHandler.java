@@ -38,16 +38,22 @@ import java.util.concurrent.ConcurrentHashMap;
  * <li>{@code fuelSensorInput}: atributo de la posición con el voltaje (en el VT200L, AD1 llega como {@code adc2});
  * <li>{@code fuelSensorScale}, {@code fuelSensorOffset}: altura en cm = voltaje × escala + ajuste;
  * <li>{@code fuelSensorDeadZone}: por debajo de esta altura el sensor no mide (cm);
- * <li>{@code fuelSensorMedian}: cuántas lecturas seguidas se usan para suavizar;
+ * <li>{@code fuelSensorMedian}: cuántas lecturas seguidas distintas hacen falta para cambiar el valor (ver abajo);
  * <li>{@code fuelSensorCurve}: la curva, "cm:litros,cm:litros,..." de menor a mayor altura.
  * </ul>
  *
- * <p>Aquí no hay fórmulas de tanques: solo mediana, altura e interpolación. Deja {@code fuel} (litros) y
+ * <p>Confirmar antes de cambiar: la entrada analógica del GPS mide en pasos de 0.01 V, y con el nivel justo entre
+ * dos pasos la lectura alterna entre ellos (en un tanque grande, un paso son más de 10 L). El voltaje que se usa
+ * solo cambia cuando llegan {@code fuelSensorMedian} lecturas seguidas distintas de él, y entonces pasa a la mediana
+ * de esas lecturas. Una lectura igual a la actual vuelve a empezar la cuenta. Así no salta entre dos valores ni por
+ * una lectura suelta, y no se muestra nada que el sensor no haya medido. Con 1 cambia en cada lectura.
+ *
+ * <p>Aquí no hay fórmulas de tanques: solo el voltaje confirmado, altura e interpolación. Deja {@code fuel} (litros) y
  * {@code fuelLevel} (%) en la posición, de donde los leen la app, el historial, los reportes y FuelEventHandler.
  * Por debajo de la zona muerta o del primer punto de la curva no se escribe nada: no se inventa un valor. Por
  * encima del último punto queda el último (el tanque lleno conocido).
  *
- * <p>Las últimas lecturas viven en memoria: tras un reinicio la mediana arranca con menos lecturas.
+ * <p>El voltaje confirmado vive en memoria: tras un reinicio arranca con la primera lectura que llega.
  */
 public class FuelSensorHandler extends BasePositionHandler {
 
@@ -62,10 +68,35 @@ public class FuelSensorHandler extends BasePositionHandler {
 
     static final int DEFAULT_MEDIAN = 6;
     static final int MAX_MEDIAN = 30;
+    // Lecturas iguales: los voltajes llegan con dos decimales.
+    static final double SAME_VOLTAGE = 0.0005;
 
     private final CacheManager cacheManager;
-    private final Map<Long, Deque<Double>> readings = new ConcurrentHashMap<>();
+    private final Map<Long, Reading> readings = new ConcurrentHashMap<>();
     private final Map<Long, Curve> curves = new ConcurrentHashMap<>();
+
+    /** El voltaje que se está usando y las lecturas seguidas que llegaron distintas de él. */
+    static final class Reading {
+        private Double confirmed;
+        private final Deque<Double> pending = new ArrayDeque<>();
+
+        /** Agrega una lectura y devuelve el voltaje confirmado. */
+        synchronized double add(double value, int needed) {
+            if (confirmed == null || Math.abs(value - confirmed) < SAME_VOLTAGE) {
+                if (confirmed == null) {
+                    confirmed = value;
+                }
+                pending.clear();
+                return confirmed;
+            }
+            pending.addLast(value);
+            if (pending.size() >= needed) {
+                confirmed = median(pending);
+                pending.clear();
+            }
+            return confirmed;
+        }
+    }
 
     static final class Curve {
         private final String source;
@@ -162,16 +193,9 @@ public class FuelSensorHandler extends BasePositionHandler {
             return;
         }
 
-        int size = Math.max(1, Math.min(MAX_MEDIAN, device.getInteger(ATTRIBUTE_MEDIAN, DEFAULT_MEDIAN)));
-        Deque<Double> values = readings.computeIfAbsent(position.getDeviceId(), id -> new ArrayDeque<>());
-        double voltage;
-        synchronized (values) {
-            values.addLast(position.getDouble(input));
-            while (values.size() > size) {
-                values.removeFirst();
-            }
-            voltage = median(values);
-        }
+        int needed = Math.max(1, Math.min(MAX_MEDIAN, device.getInteger(ATTRIBUTE_MEDIAN, DEFAULT_MEDIAN)));
+        double voltage = readings.computeIfAbsent(position.getDeviceId(), id -> new Reading())
+                .add(position.getDouble(input), needed);
 
         double height = voltage * device.getDouble(ATTRIBUTE_SCALE, 50) + device.getDouble(ATTRIBUTE_OFFSET, 0);
         if (height >= device.getDouble(ATTRIBUTE_DEAD_ZONE, 0)) {

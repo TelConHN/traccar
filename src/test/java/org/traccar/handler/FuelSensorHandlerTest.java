@@ -50,11 +50,31 @@ public class FuelSensorHandlerTest {
     }
 
     @Test
-    public void testMedianIgnoresSpike() {
+    public void testIgnoresSpike() {
         frame(0.152);
         frame(0.152);
         Position spike = frame(0.9);
         assertEquals(18, spike.getDouble(Position.KEY_FUEL), 0.01);
+        assertEquals(18, frame(0.152).getDouble(Position.KEY_FUEL), 0.01);
+    }
+
+    @Test
+    public void testDoesNotFlickerBetweenTwoSteps() {
+        // Nivel justo entre dos pasos de 0.01 V: la lectura alterna y el valor no se mueve.
+        double first = frame(0.15).getDouble(Position.KEY_FUEL);
+        for (int i = 0; i < 5; i++) {
+            assertEquals(first, frame(0.16).getDouble(Position.KEY_FUEL), 0.001);
+            assertEquals(first, frame(0.15).getDouble(Position.KEY_FUEL), 0.001);
+        }
+    }
+
+    @Test
+    public void testChangesAfterEnoughDifferentReadings() {
+        frame(0.152);
+        frame(0.2);
+        assertEquals(18, frame(0.2).getDouble(Position.KEY_FUEL), 0.01); // 2 de 3: todavía no
+        Position changed = frame(0.21); // 3 seguidas distintas: pasa a la mediana (0.2 V = 13.5 cm)
+        assertEquals(24 + 24 * (13.5 - 13.2) / 6.8, changed.getDouble(Position.KEY_FUEL), 0.01);
     }
 
     @Test
