@@ -22,11 +22,10 @@ import org.traccar.model.Position;
 import org.traccar.session.cache.CacheManager;
 
 import jakarta.inject.Inject;
-import java.util.ArrayDeque;
 import java.util.Arrays;
-import java.util.Deque;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.DoubleUnaryOperator;
 
 /**
  * Litros de un sensor de combustible por altura (UL212N y similares), con la calibración que hace el panel admin.
@@ -38,22 +37,18 @@ import java.util.concurrent.ConcurrentHashMap;
  * <li>{@code fuelSensorInput}: atributo de la posición con el voltaje (en el VT200L, AD1 llega como {@code adc2});
  * <li>{@code fuelSensorScale}, {@code fuelSensorOffset}: altura en cm = voltaje × escala + ajuste;
  * <li>{@code fuelSensorDeadZone}: por debajo de esta altura el sensor no mide (cm);
- * <li>{@code fuelSensorMedian}: cuántas lecturas seguidas distintas hacen falta para cambiar el valor (ver abajo);
  * <li>{@code fuelSensorCurve}: la curva, "cm:litros,cm:litros,..." de menor a mayor altura.
  * </ul>
  *
- * <p>Confirmar antes de cambiar: la entrada analógica del GPS mide en pasos de 0.01 V, y con el nivel justo entre
- * dos pasos la lectura alterna entre ellos (en un tanque grande, un paso son más de 10 L). El voltaje que se usa
- * solo cambia cuando llegan {@code fuelSensorMedian} lecturas seguidas distintas de él, y entonces pasa a la mediana
- * de esas lecturas. Una lectura igual a la actual vuelve a empezar la cuenta. Así no salta entre dos valores ni por
- * una lectura suelta, y no se muestra nada que el sensor no haya medido. Con 1 cambia en cada lectura.
+ * <p>El voltaje que se usa sale de {@link FuelLevelFilter}: siempre uno que el sensor marcó, sin el vaivén entre dos
+ * pasos ni lo que mueve la temperatura, y que solo cambia con una carga, una pérdida o el consumo.
  *
- * <p>Aquí no hay fórmulas de tanques: solo el voltaje confirmado, altura e interpolación. Deja {@code fuel} (litros) y
- * {@code fuelLevel} (%) en la posición, de donde los leen la app, el historial, los reportes y FuelEventHandler.
- * Por debajo de la zona muerta o del primer punto de la curva no se escribe nada: no se inventa un valor. Por
- * encima del último punto queda el último (el tanque lleno conocido).
- *
- * <p>El voltaje confirmado vive en memoria: tras un reinicio arranca con la primera lectura que llega.
+ * <p>Deja en la posición {@code fuel} (litros) y {@code fuelLevel} (%), de donde los leen la app, el historial y los
+ * avisos; los contadores {@code fuelLoaded}, {@code fuelSpent} y {@code fuelLost} (litros acumulados, como un
+ * odómetro: el informe resta el del final del día menos el del inicio); mientras hay un cambio en curso,
+ * {@code fuelChange} (litros desde antes del cambio) y {@code fuelEpisode}, para avisar una vez por cambio; y el
+ * estado del filtro ({@code fuelSensorLevel}, {@code fuelSensorShown}), con el que sigue igual tras un reinicio.
+ * Por debajo de la zona muerta o del primer punto de la curva no se escribe nada: no se inventa un valor.
  */
 public class FuelSensorHandler extends BasePositionHandler {
 
@@ -63,40 +58,19 @@ public class FuelSensorHandler extends BasePositionHandler {
     public static final String ATTRIBUTE_SCALE = "fuelSensorScale";
     public static final String ATTRIBUTE_OFFSET = "fuelSensorOffset";
     public static final String ATTRIBUTE_DEAD_ZONE = "fuelSensorDeadZone";
-    public static final String ATTRIBUTE_MEDIAN = "fuelSensorMedian";
     public static final String ATTRIBUTE_CURVE = "fuelSensorCurve";
 
-    static final int DEFAULT_MEDIAN = 6;
-    static final int MAX_MEDIAN = 30;
-    // Lecturas iguales: los voltajes llegan con dos decimales.
-    static final double SAME_VOLTAGE = 0.0005;
+    public static final String KEY_LOADED = "fuelLoaded";
+    public static final String KEY_SPENT = "fuelSpent";
+    public static final String KEY_LOST = "fuelLost";
+    public static final String KEY_CHANGE = "fuelChange";
+    public static final String KEY_EPISODE = "fuelEpisode";
+    static final String KEY_LEVEL = "fuelSensorLevel";
+    static final String KEY_SHOWN = "fuelSensorShown";
 
     private final CacheManager cacheManager;
-    private final Map<Long, Reading> readings = new ConcurrentHashMap<>();
+    private final Map<Long, FuelLevelFilter> filters = new ConcurrentHashMap<>();
     private final Map<Long, Curve> curves = new ConcurrentHashMap<>();
-
-    /** El voltaje que se está usando y las lecturas seguidas que llegaron distintas de él. */
-    static final class Reading {
-        private Double confirmed;
-        private final Deque<Double> pending = new ArrayDeque<>();
-
-        /** Agrega una lectura y devuelve el voltaje confirmado. */
-        synchronized double add(double value, int needed) {
-            if (confirmed == null || Math.abs(value - confirmed) < SAME_VOLTAGE) {
-                if (confirmed == null) {
-                    confirmed = value;
-                }
-                pending.clear();
-                return confirmed;
-            }
-            pending.addLast(value);
-            if (pending.size() >= needed) {
-                confirmed = median(pending);
-                pending.clear();
-            }
-            return confirmed;
-        }
-    }
 
     static final class Curve {
         private final String source;
@@ -155,12 +129,6 @@ public class FuelSensorHandler extends BasePositionHandler {
         this.cacheManager = cacheManager;
     }
 
-    static double median(Deque<Double> values) {
-        double[] sorted = values.stream().mapToDouble(Double::doubleValue).sorted().toArray();
-        int k = sorted.length / 2;
-        return sorted.length % 2 == 1 ? sorted[k] : (sorted[k - 1] + sorted[k]) / 2;
-    }
-
     private Curve curve(long deviceId, String source) {
         Curve cached = curves.get(deviceId);
         if (cached != null && cached.source.equals(source)) {
@@ -177,12 +145,40 @@ public class FuelSensorHandler extends BasePositionHandler {
         }
     }
 
+    /** El filtro de la unidad; tras un reinicio sigue con lo que quedó en su última posición. */
+    private FuelLevelFilter filter(long deviceId) {
+        return filters.computeIfAbsent(deviceId, id -> {
+            Position last = cacheManager.getPosition(id);
+            if (last != null && last.hasAttribute(KEY_LEVEL) && last.hasAttribute(KEY_SHOWN)
+                    && last.getFixTime() != null) {
+                return new FuelLevelFilter(new FuelLevelFilter.Saved(
+                        last.getDouble(KEY_LEVEL), last.getDouble(KEY_SHOWN), last.getDouble(KEY_LOADED),
+                        last.getDouble(KEY_SPENT), last.getDouble(KEY_LOST), last.getFixTime().getTime()));
+            }
+            return new FuelLevelFilter();
+        });
+    }
+
+    private static long time(Position position) {
+        if (position.getFixTime() != null) {
+            return position.getFixTime().getTime();
+        }
+        if (position.getDeviceTime() != null) {
+            return position.getDeviceTime().getTime();
+        }
+        return position.getServerTime() != null ? position.getServerTime().getTime() : System.currentTimeMillis();
+    }
+
+    private static double round2(double value) {
+        return Math.round(value * 100) / 100.0;
+    }
+
     @Override
     public void onPosition(Position position, Callback callback) {
         Device device = cacheManager.getObject(Device.class, position.getDeviceId());
         String source = device != null ? device.getString(ATTRIBUTE_CURVE) : null;
         if (source == null || source.isBlank()) {
-            readings.remove(position.getDeviceId());
+            filters.remove(position.getDeviceId());
             callback.processed(false);
             return;
         }
@@ -193,18 +189,51 @@ public class FuelSensorHandler extends BasePositionHandler {
             return;
         }
 
-        int needed = Math.max(1, Math.min(MAX_MEDIAN, device.getInteger(ATTRIBUTE_MEDIAN, DEFAULT_MEDIAN)));
-        double voltage = readings.computeIfAbsent(position.getDeviceId(), id -> new Reading())
-                .add(position.getDouble(input), needed);
+        double scale = device.getDouble(ATTRIBUTE_SCALE, 50);
+        double offset = device.getDouble(ATTRIBUTE_OFFSET, 0);
+        double deadZone = device.getDouble(ATTRIBUTE_DEAD_ZONE, 0);
+        DoubleUnaryOperator liters = voltage -> {
+            double height = voltage * scale + offset;
+            return height >= deadZone ? curve.liters(height) : Double.NaN;
+        };
 
-        double height = voltage * device.getDouble(ATTRIBUTE_SCALE, 50) + device.getDouble(ATTRIBUTE_OFFSET, 0);
-        if (height >= device.getDouble(ATTRIBUTE_DEAD_ZONE, 0)) {
-            double liters = curve.liters(height);
-            if (!Double.isNaN(liters)) {
-                position.set(Position.KEY_FUEL, Math.round(liters * 100) / 100.0);
+        FuelLevelFilter filter = filter(position.getDeviceId());
+        FuelLevelFilter.Saved saved;
+        Double shown;
+        Double live;
+        double before;
+        long episode;
+        synchronized (filter) {
+            filter.add(time(position), position.getDouble(input),
+                    position.getBoolean(Position.KEY_IGNITION), liters);
+            saved = filter.saved();
+            shown = filter.shown();
+            live = filter.live();
+            before = filter.shownBefore();
+            episode = filter.episode();
+        }
+
+        if (shown != null) {
+            double value = liters.applyAsDouble(shown);
+            if (!Double.isNaN(value)) {
+                position.set(Position.KEY_FUEL, round2(value));
                 if (curve.capacity() > 0) {
-                    position.set(Position.KEY_FUEL_LEVEL, (double) Math.round(liters / curve.capacity() * 100));
+                    position.set(Position.KEY_FUEL_LEVEL, (double) Math.round(value / curve.capacity() * 100));
                 }
+            }
+        }
+        if (saved != null) {
+            position.set(KEY_LOADED, round2(saved.loaded()));
+            position.set(KEY_SPENT, round2(saved.spent()));
+            position.set(KEY_LOST, round2(saved.lost()));
+            position.set(KEY_LEVEL, Math.round(saved.level() * 100000) / 100000.0);
+            position.set(KEY_SHOWN, Math.round(saved.shown() * 100000) / 100000.0);
+        }
+        if (live != null) {
+            double change = liters.applyAsDouble(live) - liters.applyAsDouble(before);
+            if (!Double.isNaN(change)) {
+                position.set(KEY_CHANGE, round2(change));
+                position.set(KEY_EPISODE, episode);
             }
         }
         callback.processed(false);

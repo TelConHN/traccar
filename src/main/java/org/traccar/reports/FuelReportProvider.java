@@ -16,6 +16,7 @@
 package org.traccar.reports;
 
 import org.traccar.api.security.PermissionsService;
+import org.traccar.handler.FuelSensorHandler;
 import org.traccar.helper.model.DeviceUtil;
 import org.traccar.helper.model.UserUtil;
 import org.traccar.model.Device;
@@ -50,8 +51,11 @@ import java.util.Locale;
 // largos) y, para todo el periodo, los eventos de carga, pérdida, encendido y apagado, que son pocos.
 //  - Litros al empezar y al terminar el día: el primer y el último reporte del día que traen «fuel».
 //  - Cargas y pérdidas: eventos deviceFuelIncrease / deviceFuelDrop (umbrales fijados al calibrar).
-//  - Gasto = inicio + cargas - pérdidas - final. Si da negativo, el tanque subió sin evento de carga (umbral alto o
-//    una carga en pocos litros): esa subida cuenta como carga y el gasto queda en 0, nunca negativo.
+//  - Unidades calibradas en el admin: cargado, gastado y perdido salen de los contadores que deja FuelSensorHandler
+//    (el del último reporte del día menos el del primero), así que cuentan todo lo real, también lo que no llegó al
+//    umbral del aviso, y nada del ruido del sensor. Inicio + cargado - gastado - perdido = final.
+//  - Otras: gasto = inicio + cargas - pérdidas - final. Si da negativo, no se sabe por qué subió: queda en 0 y no
+//    se inventa una carga.
 //  - Encendido: eventos ignitionOn / ignitionOff, que Traccar guarda siempre. El estado al empezar es el del último
 //    evento antes del periodo. Si el equipo no tiene ignición (ningún evento y ningún reporte con «ignition»),
 //    el día sale con ignitionKnown = false y la app dice «Sin dato de encendido».
@@ -246,12 +250,21 @@ public class FuelReportProvider {
                 if (level > 0) {
                     item.setCapacity(Math.round(last.getDouble(Position.KEY_FUEL) / level * 1000) / 10.0);
                 }
-                double loaded = item.getLoads().stream().mapToDouble(c -> c.getAfter() - c.getBefore()).sum();
-                double lost = item.getDrops().stream().mapToDouble(c -> c.getBefore() - c.getAfter()).sum();
-                double spent = item.getStartFuel() + loaded - lost - item.getEndFuel();
-                if (spent < 0) {
-                    loaded -= spent;
-                    spent = 0;
+                double loaded;
+                double lost;
+                double spent;
+                if (first.hasAttribute(FuelSensorHandler.KEY_LOADED)
+                        && last.hasAttribute(FuelSensorHandler.KEY_LOADED)) {
+                    // Calibradas en el admin: contadores como un odómetro (FuelSensorHandler), con todo lo que de
+                    // verdad cargó, gastó o perdió, aunque no haya llegado al umbral del aviso.
+                    loaded = counted(first, last, FuelSensorHandler.KEY_LOADED);
+                    spent = counted(first, last, FuelSensorHandler.KEY_SPENT);
+                    lost = counted(first, last, FuelSensorHandler.KEY_LOST);
+                } else {
+                    loaded = item.getLoads().stream().mapToDouble(c -> c.getAfter() - c.getBefore()).sum();
+                    lost = item.getDrops().stream().mapToDouble(c -> c.getBefore() - c.getAfter()).sum();
+                    // Si da negativo no se sabe por qué subió: no se inventa una carga.
+                    spent = Math.max(0, item.getStartFuel() + loaded - lost - item.getEndFuel());
                 }
                 item.setLoaded(round(loaded));
                 item.setLost(round(lost));
@@ -265,6 +278,10 @@ public class FuelReportProvider {
             dayStart = nextDay;
         }
         return items;
+    }
+
+    private static double counted(Position first, Position last, String key) {
+        return Math.max(0, last.getDouble(key) - first.getDouble(key));
     }
 
     private static double round(double liters) {

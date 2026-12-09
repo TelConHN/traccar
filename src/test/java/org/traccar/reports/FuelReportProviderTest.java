@@ -3,6 +3,7 @@ package org.traccar.reports;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
+import org.traccar.handler.FuelSensorHandler;
 import org.traccar.model.Device;
 import org.traccar.model.Event;
 import org.traccar.model.Position;
@@ -96,15 +97,35 @@ public class FuelReportProviderTest {
     }
 
     @Test
-    public void testRiseWithoutLoadEventCountsAsLoad() throws Exception {
+    public void testRiseWithoutLoadEventIsNotALoad() throws Exception {
+        // Sin contadores (unidades que no calibra el admin): una subida sin evento no se sabe qué fue.
         List<Position> positions = List.of(
                 position("2026-12-01T01:00:00Z", 100, 25),
                 position("2026-12-01T20:00:00Z", 130, 32.5));
         FuelReportItem day = FuelReportProvider.calculate(device(), at("2026-12-01T00:00:00Z"),
                 at("2026-12-02T00:00:00Z"), UTC, List.of(), null, edges(positions)).get(0);
         assertEquals(0, day.getSpent());
-        assertEquals(30, day.getLoaded());
+        assertEquals(0, day.getLoaded());
         assertFalse(day.getIgnitionKnown()); // sin eventos ni reportes con ignición
+    }
+
+    @Test
+    public void testCountersFromFuelSensor() throws Exception {
+        // Calibradas en el admin: lo que cargó, gastó y perdió sale de los contadores, aunque no haya avisos.
+        Position first = position("2026-12-01T00:05:00Z", 500.1, 81);
+        first.set(FuelSensorHandler.KEY_LOADED, 1000.0);
+        first.set(FuelSensorHandler.KEY_SPENT, 300.0);
+        first.set(FuelSensorHandler.KEY_LOST, 25.66);
+        Position last = position("2026-12-01T23:50:00Z", 474.44, 77);
+        last.set(FuelSensorHandler.KEY_LOADED, 1012.83);
+        last.set(FuelSensorHandler.KEY_SPENT, 338.49);
+        last.set(FuelSensorHandler.KEY_LOST, 25.66);
+        FuelReportItem day = FuelReportProvider.calculate(device(), at("2026-12-01T00:00:00Z"),
+                at("2026-12-02T00:00:00Z"), UTC, List.of(), null, edges(List.of(first, last))).get(0);
+        assertEquals(12.8, day.getLoaded());
+        assertEquals(38.5, day.getSpent());
+        assertEquals(0, day.getLost());
+        assertEquals(day.getEndFuel(), day.getStartFuel() + 12.83 - 38.49, 0.01); // inicio + cargó - gastó = final
     }
 
     @Test

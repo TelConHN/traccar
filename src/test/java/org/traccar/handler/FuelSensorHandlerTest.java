@@ -6,15 +6,22 @@ import org.traccar.model.Device;
 import org.traccar.model.Position;
 import org.traccar.session.cache.CacheManager;
 
+import java.util.Date;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 public class FuelSensorHandlerTest {
 
+    private static final long START = 1_765_000_000_000L;
+
     private Device device;
+    private CacheManager cacheManager;
     private FuelSensorHandler handler;
+    private long minute;
 
     @BeforeEach
     public void setUp() {
@@ -24,17 +31,18 @@ public class FuelSensorHandlerTest {
         device.set(FuelSensorHandler.ATTRIBUTE_SCALE, 50.0);
         device.set(FuelSensorHandler.ATTRIBUTE_OFFSET, 3.5);
         device.set(FuelSensorHandler.ATTRIBUTE_DEAD_ZONE, 3.0);
-        device.set(FuelSensorHandler.ATTRIBUTE_MEDIAN, 3);
         // Tabla de llenado: 0 L a 3.4 cm, 12 L a 9 cm, 24 L a 13.2 cm, 48 L a 20 cm
         device.set(FuelSensorHandler.ATTRIBUTE_CURVE, "3.4:0,9:12,13.2:24,20:48");
-        CacheManager cacheManager = mock(CacheManager.class);
+        cacheManager = mock(CacheManager.class);
         when(cacheManager.getObject(Device.class, 1L)).thenReturn(device);
         handler = new FuelSensorHandler(cacheManager);
+        minute = 0;
     }
 
     private Position frame(Double voltage) {
         Position position = new Position("startek");
         position.setDeviceId(1);
+        position.setFixTime(new Date(START + minute++ * 60_000));
         if (voltage != null) {
             position.set("adc2", voltage);
         }
@@ -44,37 +52,62 @@ public class FuelSensorHandlerTest {
 
     @Test
     public void testInterpolatesWithOffset() {
-        Position position = frame(0.152); // 0.152 × 50 + 3.5 = 11.1 cm: a medio camino entre 9 y 13.2 cm = 18 L
-        assertEquals(18, position.getDouble(Position.KEY_FUEL), 0.01);
-        assertEquals(38, position.getDouble(Position.KEY_FUEL_LEVEL), 0.01);
+        Position position = frame(0.15); // 0.15 × 50 + 3.5 = 11 cm: entre 9 cm (12 L) y 13.2 cm (24 L)
+        assertEquals(12 + 12 * 2 / 4.2, position.getDouble(Position.KEY_FUEL), 0.01);
+        assertEquals(37, position.getDouble(Position.KEY_FUEL_LEVEL), 0.01);
     }
 
     @Test
-    public void testIgnoresSpike() {
-        frame(0.152);
-        frame(0.152);
-        Position spike = frame(0.9);
-        assertEquals(18, spike.getDouble(Position.KEY_FUEL), 0.01);
-        assertEquals(18, frame(0.152).getDouble(Position.KEY_FUEL), 0.01);
-    }
-
-    @Test
-    public void testDoesNotFlickerBetweenTwoSteps() {
-        // Nivel justo entre dos pasos de 0.01 V: la lectura alterna y el valor no se mueve.
-        double first = frame(0.15).getDouble(Position.KEY_FUEL);
-        for (int i = 0; i < 5; i++) {
-            assertEquals(first, frame(0.16).getDouble(Position.KEY_FUEL), 0.001);
-            assertEquals(first, frame(0.15).getDouble(Position.KEY_FUEL), 0.001);
+    public void testShowsOnlyMarkedValuesAndDoesNotFlicker() {
+        // Nivel justo entre dos pasos de 0.01 V: la lectura alterna; lo mostrado es una de las dos y no se mueve.
+        for (int i = 0; i < 12; i++) {
+            frame(i % 2 == 0 ? 0.16 : 0.15);
         }
+        double first = frame(0.15).getDouble(Position.KEY_FUEL);
+        double low = 12 + 12 * 2 / 4.2;
+        double high = 12 + 12 * 2.5 / 4.2;
+        assertTrue(Math.abs(first - low) < 0.01 || Math.abs(first - high) < 0.01);
+        for (int i = 0; i < 600; i++) {
+            Position position = frame(i % 2 == 0 ? 0.16 : 0.15);
+            assertEquals(first, position.getDouble(Position.KEY_FUEL), 0.001);
+        }
+        Position last = frame(0.16);
+        assertEquals(0, last.getDouble(FuelSensorHandler.KEY_LOADED), 0.001);
+        assertEquals(0, last.getDouble(FuelSensorHandler.KEY_LOST), 0.001);
     }
 
     @Test
-    public void testChangesAfterEnoughDifferentReadings() {
-        frame(0.152);
-        frame(0.2);
-        assertEquals(18, frame(0.2).getDouble(Position.KEY_FUEL), 0.01); // 2 de 3: todavía no
-        Position changed = frame(0.21); // 3 seguidas distintas: pasa a la mediana (0.2 V = 13.5 cm)
-        assertEquals(24 + 24 * (13.5 - 13.2) / 6.8, changed.getDouble(Position.KEY_FUEL), 0.01);
+    public void testCountsARealLoad() {
+        for (int i = 0; i < 60; i++) {
+            frame(0.15);
+        }
+        Position during = null;
+        for (int i = 0; i < 60; i++) {
+            Position position = frame(0.25); // 16 cm: 24 + 24 × 2.8 / 6.8 L
+            if (during == null && position.hasAttribute(FuelSensorHandler.KEY_CHANGE)) {
+                during = position;
+            }
+        }
+        double before = 12 + 12 * 2 / 4.2;
+        double after = 24 + 24 * 2.8 / 6.8;
+        assertTrue(during != null, "avisa mientras el cambio sigue");
+        assertEquals(after - before, during.getDouble(FuelSensorHandler.KEY_CHANGE), 0.01);
+        Position last = frame(0.25);
+        assertEquals(after, last.getDouble(Position.KEY_FUEL), 0.01);
+        assertEquals(after - before, last.getDouble(FuelSensorHandler.KEY_LOADED), 0.01);
+    }
+
+    @Test
+    public void testKeepsGoingAfterRestart() {
+        Position last = null;
+        for (int i = 0; i < 30; i++) {
+            last = frame(0.15);
+        }
+        when(cacheManager.getPosition(1L)).thenReturn(last);
+        handler = new FuelSensorHandler(cacheManager); // Traccar reinicia
+        Position next = frame(0.16);
+        assertEquals(last.getDouble(Position.KEY_FUEL), next.getDouble(Position.KEY_FUEL), 0.001);
+        assertEquals(last.getDouble(FuelSensorHandler.KEY_LOADED), next.getDouble(FuelSensorHandler.KEY_LOADED));
     }
 
     @Test
@@ -86,8 +119,9 @@ public class FuelSensorHandlerTest {
     @Test
     public void testBelowFirstPointOrDeadZoneWritesNothing() {
         device.set(FuelSensorHandler.ATTRIBUTE_OFFSET, 0.0);
-        device.set(FuelSensorHandler.ATTRIBUTE_MEDIAN, 1);
         assertFalse(frame(0.065).hasAttribute(Position.KEY_FUEL)); // 3.25 cm: antes del primer punto (3.4 cm)
+        setUp();
+        device.set(FuelSensorHandler.ATTRIBUTE_OFFSET, 0.0);
         assertFalse(frame(0.05).hasAttribute(Position.KEY_FUEL)); // 2.5 cm: zona muerta
     }
 
