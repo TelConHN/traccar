@@ -80,6 +80,8 @@ public final class ClientRestrictions {
                     // Encendido por voltaje (IgnitionVoltageHandler): lo fija Telcon al instalar.
                     "ignitionByVoltage",
                     "ignitionVoltage",
+                    // Horas de motor en la tarjeta del vehículo: las activa Telcon desde el admin.
+                    "showEngineHours",
                     // Calibración del sensor de combustible (FuelSensorHandler) y avisos de combustible.
                     "fuelSensorCurve",
                     "fuelSensorDeadZone",
