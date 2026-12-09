@@ -82,6 +82,9 @@ public final class ClientRestrictions {
                     "ignitionVoltage",
                     // Horas de motor en la tarjeta del vehículo: las activa Telcon desde el admin.
                     "showEngineHours",
+                    // Lo que no se mueve (generador, bomba…): la app no muestra velocidad ni distancia. Se elige
+                    // por vehículo en el admin (Permisos en la app).
+                    "sinMovimiento",
                     // Calibración del sensor de combustible (FuelSensorHandler) y avisos de combustible.
                     "fuelSensorCurve",
                     "fuelSensorDeadZone",
@@ -91,7 +94,8 @@ public final class ClientRestrictions {
                     "fuelSensorScale",
                     "fuelDropThreshold",
                     "fuelIncreaseThreshold",
-                    "fuelLowThreshold"),
+                    "fuelLowThreshold",
+                    "fuelLowLevels"),
             Notification.class, Set.of(KEY_MANAGED));
 
     private ClientRestrictions() {

@@ -449,6 +449,14 @@ public final class Keys {
             0.0);
 
     /**
+     * Several low fuel levels in percent, comma separated (for example "50,25,15"): one lowFuel alarm per level.
+     * When set it replaces fuelLowThreshold. See FuelLowEventHandler.
+     */
+    public static final ConfigKey<String> EVENT_FUEL_LOW_LEVELS = new StringConfigKey(
+            "fuelLowLevels",
+            List.of(KeyType.SERVER, KeyType.DEVICE));
+
+    /**
      * Device fuel tank capacity in liters.
      */
     public static final ConfigKey<String> FUEL_CAPACITY = new StringConfigKey(

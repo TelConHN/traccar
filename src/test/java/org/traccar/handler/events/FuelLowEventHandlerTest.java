@@ -11,6 +11,7 @@ import org.traccar.session.cache.CacheManager;
 import java.util.ArrayList;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -77,6 +78,44 @@ public class FuelLowEventHandlerTest extends BaseTest {
     @Test
     public void testDisabledWithoutThreshold() {
         assertTrue(feed(handler(device(0)), 40, 5, 4, 3).isEmpty());
+    }
+
+    private static Device device(String levels) {
+        Device device = device(15);
+        device.set("fuelLowLevels", levels);
+        return device;
+    }
+
+    @Test
+    public void testParseLevels() {
+        assertArrayEquals(new double[] {50, 25, 15}, FuelLowEventHandler.parseLevels("15, 50,25,25,abc,0,120", 0));
+        assertArrayEquals(new double[] {15}, FuelLowEventHandler.parseLevels(null, 15));
+        assertArrayEquals(new double[] {15}, FuelLowEventHandler.parseLevels(" ", 15));
+        assertEquals(0, FuelLowEventHandler.parseLevels(null, 0).length);
+    }
+
+    @Test
+    public void testOneAlertPerLevel() {
+        List<Event> events = feed(handler(device("50,25,15")), 80, 49, 48, 40, 24, 23, 20, 14, 13, 10);
+        assertEquals(3, events.size());
+        assertEquals(50.0, events.get(0).getDouble("threshold"));
+        assertEquals(25.0, events.get(1).getDouble("threshold"));
+        assertEquals(15.0, events.get(2).getDouble("threshold"));
+    }
+
+    @Test
+    public void testBigDropSendsOnlyTheLowestLevel() {
+        List<Event> events = feed(handler(device("50,25,15")), 80, 10, 9, 8);
+        assertEquals(1, events.size());
+        assertEquals(15.0, events.get(0).getDouble("threshold"));
+    }
+
+    @Test
+    public void testLevelsRearmAfterRefuel() {
+        FuelLowEventHandler handler = handler(device("50,25"));
+        assertEquals(2, feed(handler, 80, 49, 48, 24, 23).size());
+        assertEquals(1, feed(handler, 40, 24, 23).size()); // subió a 40: solo la de 25 se rearma
+        assertEquals(2, feed(handler, 90, 49, 48, 24, 23).size()); // tanque lleno: las dos otra vez
     }
 
 }
