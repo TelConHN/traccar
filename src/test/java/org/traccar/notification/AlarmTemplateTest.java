@@ -6,6 +6,7 @@ import org.apache.velocity.Template;
 import org.apache.velocity.VelocityContext;
 import org.apache.velocity.app.VelocityEngine;
 import org.junit.jupiter.api.Test;
+import org.traccar.handler.events.BatteryLowEventHandler;
 import org.traccar.handler.events.FuelLowEventHandler;
 import org.traccar.handler.events.VoltageEventHandler;
 import org.traccar.model.Device;
@@ -72,6 +73,16 @@ public class AlarmTemplateTest {
                 FuelLowEventHandler.ALARM_LOW_FUEL, Map.of(Position.KEY_FUEL_LEVEL, 13.5, Position.KEY_FUEL, 54.0)));
         assertEquals("🚨 Ford Explorer JDG5705: Combustible bajo (9.0 %)", digestWith("es",
                 FuelLowEventHandler.ALARM_LOW_FUEL, Map.of(Position.KEY_FUEL_LEVEL, 9.0)));
+    }
+
+    @Test
+    public void testBatteryLowShowsValue() throws Exception {
+        assertEquals("🚨 Ford Explorer JDG5705: Batería del vehículo baja (10.09 V)", digestWith("es",
+                BatteryLowEventHandler.ALARM_VEHICLE, Map.of(Position.KEY_POWER, 10.09)));
+        assertEquals("🚨 Ford Explorer JDG5705: Batería interna del GPS baja (3.54 V)", digestWith("es",
+                BatteryLowEventHandler.ALARM_GPS, Map.of(Position.KEY_BATTERY, 3.54)));
+        assertEquals("🚨 Ford Explorer JDG5705: Batería interna del GPS baja (18.0 %)", digestWith("es",
+                BatteryLowEventHandler.ALARM_GPS, Map.of(Position.KEY_BATTERY_LEVEL, 18)));
     }
 
     @Test

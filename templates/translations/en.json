@@ -534,6 +534,8 @@
     "alarmPowerRestored": "Power Restored",
     "alarmLowVoltage": "Low voltage",
     "alarmLowFuel": "Low fuel",
+    "alarmVehicleBatteryLow": "Vehicle battery low",
+    "alarmGpsBatteryLow": "GPS internal battery low",
     "alarmPowerDisconnected": "Battery disconnected",
     "alarmPowerReconnected": "Battery reconnected",
     "alarmJamming": "Jamming",

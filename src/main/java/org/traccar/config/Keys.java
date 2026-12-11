@@ -431,6 +431,32 @@ public final class Keys {
             11.5);
 
     /**
+     * Vehicle voltage (power attribute) below which a vehicleBatteryLow alarm is generated. Set per device. Zero
+     * disables it. See BatteryLowEventHandler.
+     */
+    public static final ConfigKey<Double> EVENT_VEHICLE_BATTERY_THRESHOLD = new DoubleConfigKey(
+            "vehicleBatteryThreshold",
+            List.of(KeyType.DEVICE),
+            0.0);
+
+    /**
+     * Voltage of the tracker internal battery (battery attribute) below which a gpsBatteryLow alarm is generated.
+     */
+    public static final ConfigKey<Double> EVENT_GPS_BATTERY_THRESHOLD = new DoubleConfigKey(
+            "gpsBatteryThreshold",
+            List.of(KeyType.DEVICE),
+            0.0);
+
+    /**
+     * Level of the tracker internal battery (batteryLevel attribute, in percent) below which a gpsBatteryLow alarm
+     * is generated.
+     */
+    public static final ConfigKey<Double> EVENT_GPS_BATTERY_LEVEL_THRESHOLD = new DoubleConfigKey(
+            "gpsBatteryLevelThreshold",
+            List.of(KeyType.DEVICE),
+            0.0);
+
+    /**
      * Fuel increase threshold value. When fuel level increases from one position to another by more than this value,
      * an event is generated.
      */

@@ -47,6 +47,7 @@ import org.traccar.handler.SpeedLimitHandler;
 import org.traccar.handler.TimeHandler;
 import org.traccar.handler.events.AlarmEventHandler;
 import org.traccar.handler.events.BaseEventHandler;
+import org.traccar.handler.events.BatteryLowEventHandler;
 import org.traccar.handler.events.BehaviorEventHandler;
 import org.traccar.handler.events.CommandResultEventHandler;
 import org.traccar.handler.events.DriverEventHandler;
@@ -143,6 +144,7 @@ public class ProcessingHandler extends ChannelInboundHandlerAdapter implements B
                 ProximityEventHandler.class,
                 AlarmEventHandler.class,
                 VoltageEventHandler.class,
+                BatteryLowEventHandler.class,
                 IgnitionEventHandler.class,
                 MaintenanceEventHandler.class,
                 DriverEventHandler.class)

@@ -4,6 +4,9 @@
 #if(!$alarmName)#set($alarmName = $alarmKey)#end
 ## Alarmas de VoltageEventHandler: el voltaje medido dice qué tan grave es.
 #if($alarmKey == 'lowVoltage' || $alarmKey == 'powerDisconnected' || $alarmKey == 'powerReconnected')#set($alarmName = "$alarmName ($event.getDouble('power') V)")#end
+## BatteryLowEventHandler: cuánto le queda a la batería del vehículo o del GPS.
+#if($alarmKey == 'vehicleBatteryLow')#set($alarmName = "$alarmName ($event.getDouble('power') V)")#end
+#if($alarmKey == 'gpsBatteryLow')#if($event.hasAttribute('batteryLevel'))#set($alarmName = "$alarmName ($event.getDouble('batteryLevel') %)")#else#set($alarmName = "$alarmName ($event.getDouble('battery') V)")#end#end
 ## FuelLowEventHandler: el porcentaje y los litros que quedan.
 #if($alarmKey == 'lowFuel')#set($alarmName = "$alarmName ($event.getDouble('fuelLevel') %")#if($event.hasAttribute('fuel'))#set($alarmName = "$alarmName, $event.getDouble('fuel') L")#end#set($alarmName = "$alarmName)")#end
 #set($digest = "$device.name alarm: $alarmName at $dateTool.format('yyyy-MM-dd HH:mm:ss', $event.eventTime, $locale, $timezone)")

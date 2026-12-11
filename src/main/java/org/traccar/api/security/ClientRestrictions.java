@@ -80,6 +80,10 @@ public final class ClientRestrictions {
                     // Encendido por voltaje (IgnitionVoltageHandler): lo fija Telcon al instalar.
                     "ignitionByVoltage",
                     "ignitionVoltage",
+                    // Avisos de batería (BatteryLowEventHandler): los activa Telcon desde el admin.
+                    "vehicleBatteryThreshold",
+                    "gpsBatteryThreshold",
+                    "gpsBatteryLevelThreshold",
                     // Horas de motor en la tarjeta del vehículo: las activa Telcon desde el admin.
                     "showEngineHours",
                     // Lo que no se mueve (generador, bomba…): la app no muestra velocidad ni distancia. Se elige
