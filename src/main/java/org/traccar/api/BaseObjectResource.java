@@ -19,6 +19,7 @@ package org.traccar.api;
 import org.traccar.api.security.ClientRestrictions;
 import org.traccar.api.security.ServiceAccountUser;
 import org.traccar.helper.LogAction;
+import org.traccar.helper.ShareRevoker;
 import org.traccar.model.BaseModel;
 import org.traccar.model.Device;
 import org.traccar.model.Group;
@@ -57,6 +58,9 @@ public abstract class BaseObjectResource<T extends BaseModel> extends BaseResour
 
     @Inject
     private LogAction actionLogger;
+
+    @Inject
+    private ShareRevoker shareRevoker;
 
     @Context
     private HttpServletRequest request;
@@ -154,6 +158,7 @@ public abstract class BaseObjectResource<T extends BaseModel> extends BaseResour
                 && stored instanceof GroupedModel before && entity instanceof GroupedModel after
                 && before.getGroupId() != after.getGroupId()) {
             connectionManager.refreshAllUserDevices();
+            shareRevoker.revokeOrphans();
         }
 
         return Response.ok(entity).build();
@@ -196,6 +201,9 @@ public abstract class BaseObjectResource<T extends BaseModel> extends BaseResour
         actionLogger.remove(request, getUserId(), baseClass, id, stored);
         if (baseClass == Group.class) {
             connectionManager.refreshAllUserDevices();
+        }
+        if (baseClass == Group.class || baseClass == User.class) {
+            shareRevoker.revokeOrphans();
         }
 
         return Response.noContent().build();

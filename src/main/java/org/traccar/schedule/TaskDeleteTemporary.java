@@ -17,6 +17,7 @@ package org.traccar.schedule;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.traccar.helper.ShareRevoker;
 import org.traccar.model.User;
 import org.traccar.storage.Storage;
 import org.traccar.storage.StorageException;
@@ -35,10 +36,12 @@ public class TaskDeleteTemporary extends SingleScheduleTask {
     private static final long CHECK_PERIOD_HOURS = 1;
 
     private final Storage storage;
+    private final ShareRevoker shareRevoker;
 
     @Inject
-    public TaskDeleteTemporary(Storage storage) {
+    public TaskDeleteTemporary(Storage storage, ShareRevoker shareRevoker) {
         this.storage = storage;
+        this.shareRevoker = shareRevoker;
     }
 
     @Override
@@ -56,6 +59,7 @@ public class TaskDeleteTemporary extends SingleScheduleTask {
         } catch (StorageException e) {
             LOGGER.warn("Failed to delete temporary users", e);
         }
+        shareRevoker.revokeOrphans();
     }
 
 }

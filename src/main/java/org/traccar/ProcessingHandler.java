@@ -44,6 +44,7 @@ import org.traccar.handler.PositionForwardingHandler;
 import org.traccar.handler.PostProcessHandler;
 import org.traccar.handler.ProductHandler;
 import org.traccar.handler.SpeedLimitHandler;
+import org.traccar.handler.StoppedTimeHandler;
 import org.traccar.handler.TimeHandler;
 import org.traccar.handler.events.AlarmEventHandler;
 import org.traccar.handler.events.BaseEventHandler;
@@ -125,6 +126,7 @@ public class ProcessingHandler extends ChannelInboundHandlerAdapter implements B
                 CopyAttributesHandler.class,
                 ProductHandler.class,
                 EngineHoursHandler.class,
+                StoppedTimeHandler.class,
                 FuelSensorHandler.class,
                 PositionForwardingHandler.class,
                 DatabaseHandler.class)

@@ -1,0 +1,11 @@
+#set($subject = "$ownerName shared the location of $objectName with you")
+#set($digest = "$ownerName shared the location of $objectName with you")
+<!DOCTYPE html>
+<html>
+<body>
+$esc.html($ownerName) shared the live location of $esc.html($objectName) with you. No account is needed:<br>
+<a href="$webUrl/?token=$token">View on the map</a><br>
+The link works until $dateTool.format('yyyy-MM-dd HH:mm', $expiration, $locale, $timezone). Anyone with this email can open it.<br>
+If you do not know this person, ignore this email.
+</body>
+</html>

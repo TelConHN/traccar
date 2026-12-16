@@ -19,6 +19,7 @@ package org.traccar.api.resource;
 import org.traccar.api.BaseResource;
 import org.traccar.api.security.ClientRestrictions;
 import org.traccar.helper.LogAction;
+import org.traccar.helper.ShareRevoker;
 import org.traccar.model.BaseModel;
 import org.traccar.model.Device;
 import org.traccar.model.Geofence;
@@ -69,6 +70,9 @@ public class PermissionsResource extends BaseResource {
 
     @Inject
     private LogAction actionLogger;
+
+    @Inject
+    private ShareRevoker shareRevoker;
 
     @Context
     private HttpServletRequest request;
@@ -219,6 +223,9 @@ public class PermissionsResource extends BaseResource {
                     permission.getPropertyClass(), permission.getPropertyId());
         }
         refreshConnections(affectedUsers);
+        if (!affectedUsers.isEmpty()) {
+            shareRevoker.revokeOrphans();
+        }
         return Response.noContent().build();
     }
 

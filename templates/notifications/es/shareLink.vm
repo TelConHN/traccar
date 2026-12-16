@@ -1,0 +1,40 @@
+#set($subject = "TelConHN 📍: $ownerName le compartió la ubicación de $objectName")
+#set($digest = "📍 $ownerName le compartió la ubicación de $objectName")
+#set($link = "$webUrl/?token=$token")
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ubicación compartida - TelConHN</title>
+</head>
+<body style="font-family: Arial, 'Helvetica Neue', Helvetica, sans-serif; line-height: 1.6; margin: 0; padding: 20px; color: #333; background-color: #f4f4f4;">
+
+  <div style="max-width: 600px; margin: 0 auto; background-color: #ffffff; border: 1px solid #ddd; border-radius: 8px; overflow: hidden;">
+
+    <div style="background-color: #3498db; color: #ffffff; padding: 20px; text-align: center;">
+      <h1 style="margin: 0; font-size: 24px;">📍 Ubicación compartida - TelConHN</h1>
+    </div>
+
+    <div style="padding: 30px;">
+      <p style="font-size: 16px;">¡Hola!</p>
+      <p style="font-size: 16px;"><strong>$esc.html($ownerName)</strong> le compartió la ubicación en vivo de <strong>$esc.html($objectName)</strong>. No necesita usuario ni contraseña: toque el botón y la verá en el mapa.</p>
+
+      <p style="text-align: center; margin-top: 30px; margin-bottom: 30px;">
+        <a href="$link" style="background-color: #3498db; color: #ffffff; padding: 12px 25px; text-decoration: none; border-radius: 5px; font-size: 16px; font-weight: bold; display: inline-block;">
+          Ver en el mapa
+        </a>
+      </p>
+
+      <p style="font-size: 14px; color: #777;">El enlace funciona hasta el $dateTool.format('dd/MM/yyyy', $expiration, $locale, $timezone) a las $dateTool.format('HH:mm', $expiration, $locale, $timezone), o antes si $esc.html($ownerName) lo quita. Cualquiera que tenga este correo puede abrirlo.</p>
+      <p style="font-size: 14px; color: #777;">Si no conoce a esta persona, ignore este correo.</p>
+    </div>
+
+    <div style="background-color: #f9f9f9; color: #777; padding: 20px; text-align: center; font-size: 12px; border-top: 1px solid #eee;">
+      <p style="margin: 0;">© ${dateTool.get('yyyy')} TelConHN. Todos los derechos reservados.</p>
+    </div>
+
+  </div>
+
+</body>
+</html>

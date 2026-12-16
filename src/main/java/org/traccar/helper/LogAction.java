@@ -91,8 +91,10 @@ public final class LogAction {
 
     private static final String ACTION_SPEED_LIMIT = "speedLimit";
     private static final String ACTION_REMOVE_POSITIONS = "removePositions";
-    private static final String ACTION_SHARE = "share";
-    private static final String ACTION_UNSHARE = "unshare";
+    public static final String ACTION_SHARE = "share";
+    public static final String ACTION_UNSHARE = "unshare";
+    public static final String ACTION_SHARE_EMAIL = "shareEmail";
+    public static final String SHARE_DATE_FORMAT = "yyyy-MM-dd HH:mm";
     private static final String ACTION_PASSWORD_RESET = "passwordReset";
     private static final String ACTION_PASSWORD_UPDATE = "passwordUpdate";
     private static final String ACTION_MESSAGE = "message";
@@ -344,27 +346,56 @@ public final class LogAction {
         storeAction(action);
     }
 
-    // Enlace para ver un carro o grupo sin cuenta.
-    public void share(HttpServletRequest request, long userId, Class<?> clazz, long objectId, Date expiration) {
-        logShareAction(request, ACTION_SHARE, userId, clazz, objectId, expiration);
+    // Enlace para ver un carro o grupo sin cuenta. El enlace en sí se borra al vencer, así que la lista de
+    // "enlaces anteriores" de la pantalla Compartir sale de estos registros (ShareHistory); shareId los une.
+    public void share(
+            HttpServletRequest request, long userId, Class<?> clazz, long objectId, Date expiration,
+            long shareId, String name) {
+        Action action = shareAction(request, ACTION_SHARE, userId, clazz, objectId, expiration, shareId);
+        if (StringUtils.isNotBlank(name)) {
+            action.set("name", StringUtils.abbreviate(name, MAX_VALUE_LENGTH));
+        }
+        storeAction(action);
     }
 
     // Enlace quitado. Por dentro es un usuario temporal, pero se registra sobre el carro o grupo
     // para que no parezca que se borró una cuenta real.
-    public void unshare(HttpServletRequest request, long userId, Class<?> clazz, long objectId, Date expiration) {
-        logShareAction(request, ACTION_UNSHARE, userId, clazz, objectId, expiration);
+    public void unshare(
+            HttpServletRequest request, long userId, Class<?> clazz, long objectId, Date expiration, long shareId) {
+        storeAction(shareAction(request, ACTION_UNSHARE, userId, clazz, objectId, expiration, shareId));
     }
 
-    private void logShareAction(
+    // Lo cortó Traccar porque la cuenta ya no tiene el carro (ShareRevoker). Queda a nombre de esa cuenta para
+    // que salga como quitado en su lista, marcado como automático.
+    public void unshareAutomatic(long userId, Class<?> clazz, long objectId, Date expiration, long shareId) {
+        Action action = shareAction(null, ACTION_UNSHARE, userId, clazz, objectId, expiration, shareId);
+        action.set("automatic", true);
+        storeAction(action);
+    }
+
+    // A qué correos se mandó un enlace y a cuáles no se pudo.
+    public void shareEmail(
+            HttpServletRequest request, long userId, Class<?> clazz, long objectId, long shareId,
+            List<String> sent, List<String> failed) {
+        Action action = shareAction(request, ACTION_SHARE_EMAIL, userId, clazz, objectId, null, shareId);
+        action.set("emails", String.join(",", sent));
+        if (!failed.isEmpty()) {
+            action.set("failed", String.join(",", failed));
+        }
+        storeAction(action);
+    }
+
+    private Action shareAction(
             HttpServletRequest request, String actionType, long userId, Class<?> clazz, long objectId,
-            Date expiration) {
+            Date expiration, long shareId) {
         Action action = newAction(request, userId, actionType);
         action.setObjectType(Introspector.decapitalize(clazz.getSimpleName()));
         action.setObjectId(objectId);
+        action.set("shareId", shareId);
         if (expiration != null) {
-            action.set("expiration", new SimpleDateFormat("yyyy-MM-dd HH:mm").format(expiration));
+            action.set("expiration", new SimpleDateFormat(SHARE_DATE_FORMAT).format(expiration));
         }
-        storeAction(action);
+        return action;
     }
 
     // Pedido de "olvidé mi contraseña": se registra aunque el correo no exista (userId 0).
