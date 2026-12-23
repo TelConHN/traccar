@@ -132,7 +132,8 @@ public abstract class BaseObjectResource<T extends BaseModel> extends BaseResour
             User before = (User) stored;
             permissionsService.checkUserUpdate(getUserId(), before, after);
             skipReadonly = permissionsService.getUser(getUserId())
-                    .compare(after, "notificationTokens", "termsAccepted");
+                    .compare(after, "notificationTokens", "termsAccepted")
+                    || managesOther(after.getId());
         }
 
         permissionsService.checkEdit(getUserId(), entity, false, skipReadonly);
@@ -164,6 +165,16 @@ public abstract class BaseObjectResource<T extends BaseModel> extends BaseResour
         return Response.ok(entity).build();
     }
 
+    // Una cuenta de cliente es de solo lectura (no edita vehículos ni geocercas), pero puede crear a
+    // sus conductores (UserResource.add no mira readonly). Sin esto los creaba y después no podía
+    // cambiarles el nombre, la contraseña ni borrarlos: «Write access denied». Solo vale para un
+    // usuario que no es uno mismo y que ya pasó checkPermission, o sea uno que gestiona; lo que no
+    // puede cambiar (administrador, límites, readonly) lo siguen frenando checkUserUpdate y
+    // ClientRestrictions.keepProtected.
+    private boolean managesOther(long targetUserId) {
+        return baseClass == User.class && targetUserId != getUserId();
+    }
+
     void checkGroupHierarchy(Group group, boolean addition) throws StorageException {
         if (group.getGroupId() > 0) {
             Map<Long, Long> parents;
@@ -188,7 +199,7 @@ public abstract class BaseObjectResource<T extends BaseModel> extends BaseResour
     @DELETE
     public Response remove(@PathParam("id") long id) throws Exception {
         permissionsService.checkPermission(baseClass, getUserId(), id);
-        permissionsService.checkEdit(getUserId(), baseClass, false, false);
+        permissionsService.checkEdit(getUserId(), baseClass, false, baseClass == User.class && managesOther(id));
 
         T stored = storage.getObject(baseClass, new Request(
                 new Columns.All(), new Condition.Equals("id", id)));
