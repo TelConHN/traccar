@@ -52,11 +52,21 @@ public final class ClientRestrictions {
     // mandaba ahí. Se conserva para no quitárselo a nadie al activar el control en el servidor.
     private static final Set<String> DEFAULT_REPORTS = Set.of("replay");
 
+    // Servicio pagado «Reportes y respaldo»: lo enciende admin-api en la cuenta cuando un contrato activo
+    // lo incluye, y lo quita cuando ya no. Suma estos informes a lo que la cuenta tenga en allowedReports,
+    // sin tocar esa lista: lo que la administración le dio a mano sigue igual cuando el servicio se apaga.
+    // "backup" es «Mi respaldo» (ReportResource.getBackup). Combustible y registros no entran: el primero
+    // es su propio servicio y el segundo es de soporte.
+    public static final String KEY_REPORTS_PLAN = "reportesRespaldo";
+    public static final Set<String> PLAN_REPORTS = Set.of(
+            "combined", "events", "geofences", "trips", "stops", "summary", "chart", "route", "replay", "backup");
+
     // Solo un administrador los pone o los quita. En una cuenta que no es administradora se
     // conserva lo guardado, como con los atributos protegidos de las geocercas.
     private static final Map<Class<? extends BaseModel>, Set<String>> PROTECTED = Map.of(
             User.class, Set.of(
                     KEY_ALLOWED_REPORTS,
+                    KEY_REPORTS_PLAN,
                     KEY_NO_HISTORY,
                     KEY_NO_COMMANDS,
                     "speedLimitEnabled",
@@ -115,7 +125,9 @@ public final class ClientRestrictions {
         Set<String> allowed = value == null
                 ? DEFAULT_REPORTS
                 : Set.copyOf(Arrays.asList(value.toString().split(",")));
-        return Arrays.stream(reports).anyMatch(allowed::contains);
+        boolean plan = user.getBoolean(KEY_REPORTS_PLAN);
+        return Arrays.stream(reports).anyMatch(report -> allowed.contains(report)
+                || plan && PLAN_REPORTS.contains(report));
     }
 
     // device puede ser null (comando a un grupo): entonces solo cuenta lo de la cuenta.

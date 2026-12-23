@@ -26,6 +26,7 @@ import org.traccar.model.Position;
 import org.traccar.model.Report;
 import org.traccar.model.User;
 import org.traccar.model.UserRestrictions;
+import org.traccar.reports.BackupReportProvider;
 import org.traccar.reports.CombinedReportProvider;
 import org.traccar.reports.DevicesReportProvider;
 import org.traccar.reports.EventsReportProvider;
@@ -59,10 +60,16 @@ import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.StreamingOutput;
+import java.io.IOException;
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.util.Collection;
 import java.util.Date;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
 import java.util.stream.Stream;
 
 @Path("reports")
@@ -73,6 +80,13 @@ public class ReportResource extends SimpleObjectResource<Report> {
     private static final String EXCEL = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
     private static final Set<String> MOTION_EVENTS = Set.of(Event.TYPE_DEVICE_MOVING, Event.TYPE_DEVICE_STOPPED);
+
+    // «Mi respaldo»: los días ya vienen guardados (TaskBackups), así que descargar solo lee archivos. Igual se limita:
+    // una descarga a la vez por cuenta y unas pocas a la vez en todo el servidor, para que un celular lento bajando
+    // un mes grande no ocupe hilos que necesita el rastreo.
+    private static final int BACKUP_CONCURRENT = 20;
+    private static final Semaphore BACKUP_SLOTS = new Semaphore(BACKUP_CONCURRENT);
+    private static final Set<Long> BACKUP_RUNNING = ConcurrentHashMap.newKeySet();
 
     @Inject
     private CombinedReportProvider combinedReportProvider;
@@ -100,6 +114,9 @@ public class ReportResource extends SimpleObjectResource<Report> {
 
     @Inject
     private DevicesReportProvider devicesReportProvider;
+
+    @Inject
+    private BackupReportProvider backupReportProvider;
 
     @Inject
     private ReportMailer reportMailer;
@@ -343,6 +360,57 @@ public class ReportResource extends SimpleObjectResource<Report> {
         };
         return Response.ok(stream)
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=combustible.xlsx").build();
+    }
+
+    private static Response plainError(int status, String message) {
+        return Response.status(status).type(MediaType.TEXT_PLAIN_TYPE.withCharset("UTF-8")).entity(message).build();
+    }
+
+    @Path("backup/months")
+    @GET
+    public List<BackupReportProvider.Month> getBackupMonths() throws StorageException, IOException {
+        permissionsService.checkReport(getUserId(), "backup");
+        return backupReportProvider.months(getUserId());
+    }
+
+    @Path("backup")
+    @GET
+    @Produces("application/zip")
+    public Response getBackup(@QueryParam("month") String month) throws StorageException, IOException {
+        long userId = getUserId();
+        permissionsService.checkReport(userId, "backup");
+        YearMonth yearMonth;
+        try {
+            yearMonth = YearMonth.parse(String.valueOf(month));
+        } catch (DateTimeParseException e) {
+            return plainError(400, "Elija un mes.");
+        }
+        if (!backupReportProvider.hasMonth(userId, yearMonth)) {
+            return plainError(404, "Ese mes todavía no tiene respaldo guardado.");
+        }
+        if (!BACKUP_RUNNING.add(userId)) {
+            return plainError(429, "Ya se está descargando un respaldo de esta cuenta. Espere a que termine.");
+        }
+        if (!BACKUP_SLOTS.tryAcquire()) {
+            BACKUP_RUNNING.remove(userId);
+            return plainError(503, "Hay muchas descargas al mismo tiempo. Se intenta de nuevo en unos segundos.");
+        }
+        User user = permissionsService.getUser(userId);
+        ZoneId zone = backupReportProvider.zoneOf(user);
+        Date from = Date.from(yearMonth.atDay(1).atStartOfDay(zone).toInstant());
+        Date to = Date.from(yearMonth.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().minusMillis(1));
+        StreamingOutput stream = output -> {
+            try {
+                actionLogger.report(request, userId, false, "backup", from, to, List.of(), List.of());
+                backupReportProvider.writeZip(output, user, yearMonth);
+            } finally {
+                BACKUP_SLOTS.release();
+                BACKUP_RUNNING.remove(userId);
+            }
+        };
+        return Response.ok(stream, "application/zip")
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=respaldo-" + yearMonth + ".zip")
+                .build();
     }
 
     @Path("trips")
