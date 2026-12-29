@@ -51,6 +51,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 @Path("geofences")
@@ -105,6 +106,10 @@ public class GeofenceResource extends ExtendedObjectResource<Geofence> {
         if (stored != null) {
             List<String> protectedKeys = new ArrayList<>(List.of(Geofence.KEY_CREATED_BY));
             if (permissionsService.notAdmin(getUserId())) {
+                // Moverla o cambiarle la forma es solo de administración; el nombre y lo demás sigue igual.
+                if (!Objects.equals(stored.getArea(), entity.getArea())) {
+                    throw new SecurityException("Solo la administración puede mover una geocerca");
+                }
                 protectedKeys.addAll(Geofence.ADMIN_ONLY_KEYS);
             }
             for (String key : protectedKeys) {

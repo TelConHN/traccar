@@ -141,9 +141,8 @@ public class NotificationManager {
                 })
                 .filter(notification -> {
                     String geofenceIdsString = notification.getString("geofenceIds");
-                    if (geofenceIdsString != null) {
-                        return Arrays.stream(geofenceIdsString.split(",")).map(Long::parseLong)
-                                .anyMatch(geofenceId -> geofenceId == event.getGeofenceId());
+                    if (geofenceIdsString != null && !geofenceIdsString.isBlank()) {
+                        return parseIds(geofenceIdsString).contains(event.getGeofenceId());
                     }
                     return true;
                 })
