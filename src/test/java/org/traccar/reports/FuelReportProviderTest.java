@@ -362,13 +362,13 @@ public class FuelReportProviderTest {
                 "2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z", "2026-12-05T12:00:00Z")) {
             assertEquals(3, workbook.getNumberOfSheets());
             Sheet summary = workbook.getSheet("Resumen");
-            assertEquals("Cerró (gal)", summary.getRow(7).getCell(6).getStringCellValue()); // periodo pasado
-            assertEquals(65.5, summary.getRow(8).getCell(6).getNumericCellValue()); // 248 L
-            assertEquals("Sin dato", summary.getRow(8).getCell(2).getStringCellValue()); // sin ignición
+            assertEquals("Cerró (gal)", summary.getRow(10).getCell(6).getStringCellValue()); // periodo pasado
+            assertEquals(65.5, summary.getRow(11).getCell(6).getNumericCellValue()); // 248 L
+            assertEquals("Sin dato", summary.getRow(11).getCell(2).getStringCellValue()); // sin ignición
             assertEquals(1, workbook.getAllPictures().size());
             Sheet changes = workbook.getSheet("Cargas y pérdidas");
-            assertEquals("Carga", changes.getRow(5).getCell(2).getStringCellValue());
-            assertEquals("Pérdida", changes.getRow(6).getCell(2).getStringCellValue());
+            assertEquals("Carga", changes.getRow(3).getCell(2).getStringCellValue());
+            assertEquals("Pérdida", changes.getRow(4).getCell(2).getStringCellValue());
         }
     }
 
@@ -393,23 +393,23 @@ public class FuelReportProviderTest {
             try (XSSFWorkbook workbook = excel(measure, units, items,
                     "2026-12-25T00:00:00Z", "2026-12-30T00:00:00Z", "2026-12-29T21:00:00Z")) {
                 Sheet summary = workbook.getSheet("Resumen");
-                Row unit = summary.getRow(8);
+                Row unit = summary.getRow(11);
                 assertEquals("3 de 5", unit.getCell(7).getStringCellValue());
-                assertEquals("Sin medición", summary.getRow(9).getCell(4).getStringCellValue());
-                Row total = summary.getRow(10);
+                assertEquals("Sin medición", summary.getRow(12).getCell(4).getStringCellValue());
+                Row total = summary.getRow(13);
                 assertEquals("Total (sin demostración)", total.getCell(0).getStringCellValue());
                 assertEquals(unit.getCell(3).getNumericCellValue(), total.getCell(3).getNumericCellValue());
                 assertTrue(total.getCell(3).getCellStyle().getDataFormatString().contains("≈"));
                 Sheet daily = workbook.getSheet("Día por día");
-                assertEquals(4 + 2 * 5, daily.getLastRowNum()); // todos los días de las dos unidades
-                assertEquals("Sin datos ese día", daily.getRow(6).getCell(9).getStringCellValue());
+                assertEquals(2 + 2 * 5, daily.getLastRowNum()); // todos los días de las dos unidades
+                assertEquals("Sin datos ese día", daily.getRow(4).getCell(9).getStringCellValue());
                 double sum = 0;
-                for (int i = 5; i < 10; i++) {
+                for (int i = 3; i < 8; i++) {
                     sum += daily.getRow(i).getCell(3).getCellType() == CellType.NUMERIC
                             ? daily.getRow(i).getCell(3).getNumericCellValue() : 0;
                 }
                 assertEquals(unit.getCell(3).getNumericCellValue(), sum, 0.11);
-                Row short27 = daily.getRow(7);
+                Row short27 = daily.getRow(5);
                 assertEquals(2, short27.getCell(8).getNumericCellValue());
                 assertTrue(short27.getCell(3).getNumericCellValue() > 0);
                 assertTrue(short27.getCell(3).getCellStyle().getDataFormatString().contains("≈"));
@@ -508,9 +508,9 @@ public class FuelReportProviderTest {
         try (XSSFWorkbook workbook = excel(FuelReportExcel.Measure.LITERS, units, List.of(day),
                 "2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z", "2026-12-05T00:00:00Z")) {
             Sheet changes = workbook.getSheet("Cargas y pérdidas");
-            assertEquals(60, changes.getRow(5).getCell(3).getNumericCellValue());
-            assertEquals(40, changes.getRow(6).getCell(3).getNumericCellValue());
-            assertEquals(10, changes.getRow(7).getCell(3).getNumericCellValue());
+            assertEquals(60, changes.getRow(3).getCell(3).getNumericCellValue());
+            assertEquals(40, changes.getRow(4).getCell(3).getNumericCellValue());
+            assertEquals(10, changes.getRow(5).getCell(3).getNumericCellValue());
         }
     }
 
