@@ -95,6 +95,8 @@ public class FuelReportItem {
     private double used;
     private boolean estimated;
     private double rate;
+    private double rateLiters;
+    private double rateHours;
     private double adjusted;
     private double step;
     private boolean refined;
@@ -213,14 +215,37 @@ public class FuelReportItem {
         this.estimated = estimated;
     }
 
-    // Interno: litros por hora que valían ese día, o 0 si no se saben.
-    @JsonIgnore
+    // Cómo se calculó un uso corto; solo le llega a los administradores (hideCalculation). Litros por hora que valían
+    // ese día, o 0 si no se saben.
     public double getRate() {
         return rate;
     }
 
     public void setRate(double rate) {
         this.rate = rate;
+    }
+
+    // De qué salió «rate»: litros que midió el sensor en los usos anteriores, y sus horas. 0 si lo llevaba Traccar.
+    public double getRateLiters() {
+        return rateLiters;
+    }
+
+    public void setRateLiters(double rateLiters) {
+        this.rateLiters = rateLiters;
+    }
+
+    public double getRateHours() {
+        return rateHours;
+    }
+
+    public void setRateHours(double rateHours) {
+        this.rateHours = rateHours;
+    }
+
+    public void hideCalculation() {
+        rate = 0;
+        rateLiters = 0;
+        rateHours = 0;
     }
 
     // Lo que se movió la lectura sin que fuera carga, gasto ni pérdida (el sistema la corrigió o se recalibró).

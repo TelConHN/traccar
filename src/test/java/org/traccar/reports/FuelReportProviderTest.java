@@ -440,6 +440,33 @@ public class FuelReportProviderTest {
     }
 
     @Test
+    public void testRateComesFromEarlierUses() {
+        // El 25 el sensor midió 51.3 L en 1.7 h: el 27 sale solo. Un uso de después no cambia los días pasados.
+        List<FuelReportItem> items = List.of(use(0.3, 0), use(1.7, 51.3), use(0.3, 0), use(2, 100), use(0.3, 0));
+        for (int i = 0; i < items.size(); i++) {
+            FuelReportItem item = items.get(i);
+            item.setDay(new Date(at("2026-12-24T00:00:00Z").getTime() + i * 86_400_000L));
+            item.setIgnitionKnown(true);
+            item.setRate(0);
+        }
+        FuelReportProvider.learn(items);
+        FuelReportProvider.estimate(items);
+        assertEquals(0, items.get(0).getUsed()); // antes del primer uso largo no se sabe
+        assertEquals(51.3 / 2, items.get(2).getRate(), 0.01); // las 0.3 h del 24 también cuentan
+        assertEquals(51.3, items.get(2).getRateLiters());
+        assertTrue(items.get(2).getEstimated());
+        assertTrue(items.get(4).getRate() > items.get(2).getRate());
+        items.get(2).hideCalculation();
+        assertEquals(0, items.get(2).getRate());
+        assertEquals(0, items.get(2).getRateLiters());
+        // el último uso medido ya es muy viejo
+        items.get(4).setDay(at("2027-03-15T00:00:00Z"));
+        items.get(4).setRate(0);
+        FuelReportProvider.learn(items);
+        assertEquals(0, items.get(4).getRate());
+    }
+
+    @Test
     public void testLongUseDiscountsWhatWasAlreadyShown() {
         assertEquals(List.of(9.0, 51.2), used(use(0.3, 0), use(2, 60.2)));
         // el sensor manda si un uso corto bajó mucho más de lo esperado (otra carga conectada)

@@ -54,8 +54,8 @@ import java.util.stream.Stream;
  * odómetro: el informe resta el del final del día menos el del inicio); mientras hay un cambio en curso,
  * {@code fuelChange} (litros desde antes del cambio) y {@code fuelEpisode}, para avisar una vez por cambio; y el
  * estado del filtro ({@code fuelSensorLevel}, {@code fuelSensorShown}), con el que sigue igual tras un reinicio.
- * Con {@code fuelPerHour} (litros por hora, lo pone el admin) lleva también {@code fuelRate}, el consumo por hora ya
- * corregido con lo que bajó el sensor ({@link FuelRate}); el informe lo usa para los usos cortos.
+ * Lleva también {@code fuelRate}, los litros por hora que midió el sensor ({@link FuelRate}); el informe lo usa para
+ * los usos cortos cuando los días guardados ya no alcanzan para sacarlo.
  * Por debajo de la zona muerta o del primer punto de la curva no se escribe nada: no se inventa un valor.
  */
 public class FuelSensorHandler extends BasePositionHandler {
@@ -67,9 +67,6 @@ public class FuelSensorHandler extends BasePositionHandler {
     public static final String ATTRIBUTE_OFFSET = "fuelSensorOffset";
     public static final String ATTRIBUTE_DEAD_ZONE = "fuelSensorDeadZone";
     public static final String ATTRIBUTE_CURVE = "fuelSensorCurve";
-
-    /** Litros por hora trabajando, puestos por Telcon. */
-    public static final String ATTRIBUTE_PER_HOUR = "fuelPerHour";
 
     public static final String KEY_LOADED = "fuelLoaded";
     public static final String KEY_SPENT = "fuelSpent";
@@ -267,8 +264,7 @@ public class FuelSensorHandler extends BasePositionHandler {
                 double late = liters.applyAsDouble(past.shown()) - level;
                 spent += Double.isNaN(late) ? 0 : late;
             }
-            rate.add(time(position), position.getBoolean(Position.KEY_IGNITION),
-                    Math.max(0, device.getDouble(ATTRIBUTE_PER_HOUR)), spent, step);
+            rate.add(time(position), position.getBoolean(Position.KEY_IGNITION), spent, step);
             double current = rate.current(step);
             if (current > 0) {
                 position.set(KEY_RATE, Math.round(current * 10) / 10.0);

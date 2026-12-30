@@ -16,6 +16,7 @@
 package org.traccar.reports;
 
 import org.traccar.api.security.PermissionsService;
+import org.traccar.handler.FuelRate;
 import org.traccar.handler.FuelSensorHandler;
 import org.traccar.handler.events.FuelLowEventHandler;
 import org.traccar.helper.model.DeviceUtil;
@@ -63,7 +64,8 @@ import java.util.List;
 //    faltó medir ese día (el sensor tarda hasta 3 días en confirmar su nivel). Se le suma a ese día y se corrigen los
 //    niveles de los que siguieron. Solo en el informe: las posiciones guardadas no se tocan.
 //  - Gasto que ve el cliente («used»): en un uso largo, lo que bajó el sensor; en uno corto, que gasta menos de lo que
-//    el sensor puede marcar, horas trabajadas por el consumo por hora (FuelRate). Ver estimate().
+//    el sensor puede marcar, horas trabajadas por el consumo por hora. Ver estimate().
+//  - Consumo por hora: sale solo de lo que el sensor midió en los usos anteriores (FuelRate). Ver learn().
 //  - Encendido: eventos ignitionOn / ignitionOff, que Traccar guarda siempre. El estado al empezar es el del último
 //    evento antes del periodo. Si el equipo no tiene ignición (ningún evento y ningún reporte con «ignition»),
 //    el día sale con ignitionKnown = false y la app dice «Sin dato de encendido».
@@ -83,8 +85,8 @@ public class FuelReportProvider {
     // Más de esto (en escalones) no es un cierre mal medido: se recalibró o pasó otra cosa.
     static final double SETTLE_STEPS = 1.5;
 
-    // Cuánto antes del periodo se empieza a llevar lo ya mostrado que el sensor todavía no baja.
-    static final int ESTIMATE_BACK = 14;
+    // Cuántos días antes se miran los usos medidos para saber el consumo por hora.
+    static final int RATE_BACK = 60;
     // Un uso es largo si debió bajar al menos estos escalones: ahí manda el sensor.
     static final double LONG_STEPS = 2;
 
@@ -116,6 +118,7 @@ public class FuelReportProvider {
             Date from, Date to, String timezone) throws StorageException {
         reportUtils.checkPeriodLimit(from, to);
         ZoneId zone = zone(userId, timezone);
+        boolean admin = !permissionsService.notAdmin(userId);
         List<FuelReportItem> result = new ArrayList<>();
         for (Device device : DeviceUtil.getAccessibleDevices(storage, userId, deviceIds, groupIds)) {
             List<FuelReportItem> items = settled(device, from, to, zone, new Date(), new Events() {
@@ -129,6 +132,9 @@ public class FuelReportProvider {
                     return getIgnitionBefore(device.getId(), time);
                 }
             }, (start, end, last) -> findEdge(device.getId(), start, end, last));
+            if (!admin) {
+                items.forEach(FuelReportItem::hideCalculation);
+            }
             result.addAll(items);
         }
         return result;
@@ -343,9 +349,7 @@ public class FuelReportProvider {
                 }
                 item.setStep(round(FuelSensorHandler.step(device, item.getEndFuel())));
                 item.setUsed(item.getSpent());
-                item.setRate(last.hasAttribute(FuelSensorHandler.KEY_RATE)
-                        ? last.getDouble(FuelSensorHandler.KEY_RATE)
-                        : Math.max(0, device.getDouble(FuelSensorHandler.ATTRIBUTE_PER_HOUR)));
+                item.setRate(last.getDouble(FuelSensorHandler.KEY_RATE));
                 item.setIgnitionKnown(ignitionSeen || first.hasAttribute(Position.KEY_IGNITION));
                 item.setEngineTime(item.getSegments().stream()
                         .mapToLong(s -> s.getEnd().getTime() - s.getStart().getTime()).sum());
@@ -383,7 +387,7 @@ public class FuelReportProvider {
         Date start = from;
         Date end = to;
         if (device.hasAttribute(FuelSensorHandler.ATTRIBUTE_CURVE) && midnight(from, zone) && midnight(to, zone)) {
-            start = Date.from(from.toInstant().atZone(zone).minusDays(ESTIMATE_BACK).toInstant());
+            start = Date.from(from.toInstant().atZone(zone).minusDays(RATE_BACK).toInstant());
             Date tomorrow = Date.from(
                     now.toInstant().atZone(zone).truncatedTo(ChronoUnit.DAYS).plusDays(1).toInstant());
             Date ahead = Date.from(to.toInstant().atZone(zone).plusDays(SETTLE_AHEAD).toInstant());
@@ -395,6 +399,7 @@ public class FuelReportProvider {
         List<FuelReportItem> items =
                 calculate(device, start, end, zone, events.between(start, end), initialOn, positions, now);
         settle(items);
+        learn(items);
         estimate(items);
         Date firstDay = Date.from(from.toInstant().atZone(zone).truncatedTo(ChronoUnit.DAYS).toInstant());
         items.removeIf(item -> item.getDay().before(firstDay) || !item.getDay().before(to));
@@ -452,6 +457,29 @@ public class FuelReportProvider {
                 }
             }
             late.setAdjusted(0);
+        }
+    }
+
+    // Los litros por hora de cada día, con lo medido en los usos de los días anteriores; así un día pasado no cambia
+    // con los usos de después. Si no alcanza, queda el que Traccar llevaba ese día (fuelRate), y si no, 0.
+    static void learn(List<FuelReportItem> items) {
+        for (FuelReportItem item : items) {
+            long oldest = item.getDay().getTime() - RATE_BACK * 86_400_000L;
+            FuelRate rate = new FuelRate();
+            for (FuelReportItem past : items) {
+                if (past == item) {
+                    break;
+                }
+                if (past.getDay().getTime() >= oldest && past.getIgnitionKnown()) {
+                    rate.addUse(past.getEngineTime() / 3_600_000.0, past.getSpent(), past.getStep());
+                }
+            }
+            double current = rate.current(item.getStep());
+            if (current > 0) {
+                item.setRate(current);
+                item.setRateLiters(round(rate.liters()));
+                item.setRateHours(rate.hours());
+            }
         }
     }
 

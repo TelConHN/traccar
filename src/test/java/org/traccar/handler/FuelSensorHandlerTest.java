@@ -181,15 +181,12 @@ public class FuelSensorHandlerTest {
     }
 
     @Test
-    public void testRateFromTelconIsCorrectedAndSurvivesARestart() {
+    public void testRateIsLearnedAloneAndSurvivesARestart() {
         Position position = null;
         for (int i = 0; i < 30; i++) {
             position = frame(0.30);
         }
-        assertFalse(position.hasAttribute(FuelSensorHandler.KEY_RATE)); // Telcon no ha puesto nada
-        device.set(FuelSensorHandler.ATTRIBUTE_PER_HOUR, 6.0);
-        position = frame(0.30);
-        assertEquals(6.0, position.getDouble(FuelSensorHandler.KEY_RATE));
+        assertFalse(position.hasAttribute(FuelSensorHandler.KEY_RATE)); // no ha trabajado
         // dos horas de trabajo, de 0.30 a 0.24 V, y tres apagado
         for (int i = 0; i < 300; i++) {
             Position next = new Position("startek");
@@ -207,7 +204,7 @@ public class FuelSensorHandlerTest {
         }
         double spent = position.getDouble(FuelSensorHandler.KEY_SPENT);
         assertTrue(spent > 0);
-        assertEquals((6.0 * 2 + spent) / 4, position.getDouble(FuelSensorHandler.KEY_RATE), 0.2);
+        assertEquals(spent / 2, position.getDouble(FuelSensorHandler.KEY_RATE), 0.2);
     }
 
     @Test
