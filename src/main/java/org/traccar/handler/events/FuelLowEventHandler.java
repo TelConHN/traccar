@@ -73,7 +73,7 @@ public class FuelLowEventHandler extends BasePositionEventHandler {
     }
 
     // Las rayas de mayor a menor, sin repetidas ni valores fuera de 0–100. Vacío = sin aviso.
-    static double[] parseLevels(String levels, double threshold) {
+    public static double[] parseLevels(String levels, double threshold) {
         String text = levels != null && !levels.isBlank() ? levels : String.valueOf(threshold);
         return Arrays.stream(text.split("[,; ]+"))
                 .filter(s -> !s.isBlank())

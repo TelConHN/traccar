@@ -15,6 +15,8 @@
  */
 package org.traccar.reports.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
@@ -90,6 +92,13 @@ public class FuelReportItem {
     private double loaded;
     private double lost;
     private double spent;
+    private double used;
+    private boolean estimated;
+    private double rate;
+    private double adjusted;
+    private double step;
+    private boolean refined;
+    private Date settledRun;
     private boolean ignitionKnown;
     private long engineTime; // milisegundos
     private List<Segment> segments = new ArrayList<>();
@@ -183,6 +192,73 @@ public class FuelReportItem {
 
     public void setSpent(double spent) {
         this.spent = spent;
+    }
+
+    // Lo que ve el cliente: «spent» si el sensor lo pudo medir; si fue un uso corto, horas trabajadas por consumo por
+    // hora, y lo que el sensor baje después se le descuenta (FuelReportProvider.estimate).
+    public double getUsed() {
+        return used;
+    }
+
+    public void setUsed(double used) {
+        this.used = used;
+    }
+
+    // «used» se calculó con las horas trabajadas; no lo midió el sensor.
+    public boolean getEstimated() {
+        return estimated;
+    }
+
+    public void setEstimated(boolean estimated) {
+        this.estimated = estimated;
+    }
+
+    // Interno: litros por hora que valían ese día, o 0 si no se saben.
+    @JsonIgnore
+    public double getRate() {
+        return rate;
+    }
+
+    public void setRate(double rate) {
+        this.rate = rate;
+    }
+
+    // Lo que se movió la lectura sin que fuera carga, gasto ni pérdida (el sistema la corrigió o se recalibró).
+    // Con esto la cuenta siempre cierra: inicio + cargado - gastado - perdido + ajuste = final.
+    public double getAdjusted() {
+        return adjusted;
+    }
+
+    public void setAdjusted(double adjusted) {
+        this.adjusted = adjusted;
+    }
+
+    // Litros que vale un escalón del sensor: lo más fino que se puede medir. 0 si no se sabe.
+    public double getStep() {
+        return step;
+    }
+
+    public void setStep(double step) {
+        this.step = step;
+    }
+
+    // Interno: la hora del consumo que el ajuste de este día vino a completar, o null si no se sabe.
+    @JsonIgnore
+    public Date getSettledRun() {
+        return settledRun;
+    }
+
+    public void setSettledRun(Date settledRun) {
+        this.settledRun = settledRun;
+    }
+
+    // El gasto o la carga de este día se afinó con lo que marcó el sensor los días siguientes, ya estable.
+    public boolean getRefined() {
+        return refined;
+    }
+
+    public void setRefined(boolean refined) {
+        this.refined = refined;
     }
 
     // false: ningún reporte del día trajo ignición; las horas y los tramos no dicen nada.

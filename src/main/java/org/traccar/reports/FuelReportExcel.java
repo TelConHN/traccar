@@ -18,38 +18,56 @@ package org.traccar.reports;
 import org.apache.poi.ss.usermodel.BorderStyle;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.ClientAnchor;
 import org.apache.poi.ss.usermodel.FillPatternType;
 import org.apache.poi.ss.usermodel.Font;
 import org.apache.poi.ss.usermodel.HorizontalAlignment;
 import org.apache.poi.ss.usermodel.IndexedColors;
+import org.apache.poi.ss.usermodel.PrintSetup;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.VerticalAlignment;
+import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.util.CellRangeAddress;
+import org.apache.poi.util.Units;
+import org.apache.poi.xssf.usermodel.XSSFClientAnchor;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.traccar.reports.model.FuelReportItem;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-// El Excel del informe de Combustible: tres hojas (Resumen, Día por día, Cargas y pérdidas), encabezado fijo,
-// filtros, números como números y la unidad elegida en el título de cada columna. Rojo: quedó bajo el umbral de
-// combustible bajo o tuvo pérdidas.
+// El Excel del informe de Combustible, pensado para imprimirse: Resumen (logo, totales, una fila por unidad y notas),
+// Día por día (todos los días del periodo, también los que no tienen datos) y Cargas y pérdidas. Números, fechas y
+// horas van como valores de Excel, no como texto. En rojo solo la celda del problema.
 public final class FuelReportExcel {
 
     public static final double LITERS_PER_GALLON = 3.785411784;
 
-    // Lo que hace falta de cada unidad además de sus días: cómo está ahora.
-    public record Unit(long deviceId, String name, String state, double nowLiters, double capacity,
-            double lowThreshold) {
+    private static final String NO_LOADS = "Sin medición";
+    // Sigue siendo un número de Excel; solo se ve el «≈» de lo calculado con las horas trabajadas.
+    private static final String ABOUT = "\"≈ \"#,##0.0";
+    private static final String ABOUT_NOTE = "≈ calculado con el tiempo que trabajó.";
+    private static final Locale SPANISH = Locale.of("es");
+
+    // Lo que hace falta de cada unidad además de sus días. loadsKnown: se pueden medir sus cargas (calibrada, o con
+    // el aviso de carga encendido); si no, un 0 no quiere decir que no cargó.
+    public record Unit(long deviceId, String name, String state, double capacity, double lowThreshold,
+            boolean calibrated, boolean loadsKnown, boolean demo) {
     }
 
     public enum Measure { LITERS, GALLONS, PERCENT }
@@ -69,7 +87,7 @@ public final class FuelReportExcel {
     private static String unitLabel(Measure measure) {
         return switch (measure) {
             case GALLONS -> "gal";
-            case PERCENT -> "% del tanque";
+            case PERCENT -> "%";
             default -> "L";
         };
     }
@@ -83,102 +101,146 @@ public final class FuelReportExcel {
         };
     }
 
-    private static String hours(long millis) {
-        long minutes = Math.round(millis / 60000.0);
-        return String.format("%d:%02d", minutes / 60, minutes % 60);
-    }
-
     private static final class Styles {
         private final CellStyle title;
         private final CellStyle subtitle;
         private final CellStyle header;
         private final CellStyle text;
         private final CellStyle number;
+        private final CellStyle about;
+        private final CellStyle totalAbout;
+        private final CellStyle kpiAbout;
+        private final CellStyle date;
+        private final CellStyle dateTime;
+        private final CellStyle time;
+        private final CellStyle duration;
         private final CellStyle textRed;
         private final CellStyle numberRed;
         private final CellStyle total;
         private final CellStyle totalNumber;
+        private final CellStyle totalDuration;
+        private final CellStyle kpiLabel;
+        private final CellStyle kpiNumber;
+        private final CellStyle kpiDuration;
+        private final CellStyle note;
+
+        private final XSSFWorkbook workbook;
 
         Styles(XSSFWorkbook workbook) {
-            Font white = workbook.createFont();
-            white.setBold(true);
-            white.setFontHeightInPoints((short) 16);
-            white.setColor(IndexedColors.WHITE.getIndex());
-            title = workbook.createCellStyle();
-            title.setFont(white);
-            title.setFillForegroundColor(IndexedColors.DARK_BLUE.getIndex());
-            title.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            this.workbook = workbook;
 
-            subtitle = workbook.createCellStyle();
-            subtitle.setFillForegroundColor(IndexedColors.PALE_BLUE.getIndex());
-            subtitle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            title = fill(workbook.createCellStyle(), IndexedColors.DARK_BLUE);
+            title.setFont(font(16, true, IndexedColors.WHITE));
+            title.setVerticalAlignment(VerticalAlignment.CENTER);
+            subtitle = fill(workbook.createCellStyle(), IndexedColors.PALE_BLUE);
 
-            Font bold = workbook.createFont();
-            bold.setBold(true);
-            header = workbook.createCellStyle();
-            header.setFont(bold);
-            header.setFillForegroundColor(IndexedColors.GREY_25_PERCENT.getIndex());
-            header.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            header = fill(workbook.createCellStyle(), IndexedColors.GREY_25_PERCENT);
+            header.setFont(font(11, true, IndexedColors.BLACK));
             header.setBorderBottom(BorderStyle.THIN);
+            header.setVerticalAlignment(VerticalAlignment.CENTER);
             header.setWrapText(true);
 
             text = workbook.createCellStyle();
-            number = workbook.createCellStyle();
-            number.setDataFormat(workbook.createDataFormat().getFormat("#,##0.0"));
-            number.setAlignment(HorizontalAlignment.RIGHT);
+            text.setVerticalAlignment(VerticalAlignment.CENTER);
+            text.setWrapText(true);
+            number = right(text, "#,##0.0");
+            about = right(text, ABOUT);
+            date = right(text, "[$-480A]ddd d mmm yyyy");
+            date.setAlignment(HorizontalAlignment.LEFT);
+            dateTime = right(text, "[$-480A]d mmm yyyy hh:mm");
+            dateTime.setAlignment(HorizontalAlignment.LEFT);
+            time = right(text, "hh:mm");
+            duration = right(text, "[h]:mm");
 
-            Font red = workbook.createFont();
-            red.setColor(IndexedColors.DARK_RED.getIndex());
-            textRed = workbook.createCellStyle();
-            textRed.cloneStyleFrom(text);
-            textRed.setFont(red);
-            textRed.setFillForegroundColor(IndexedColors.ROSE.getIndex());
-            textRed.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            numberRed = workbook.createCellStyle();
-            numberRed.cloneStyleFrom(number);
-            numberRed.setFont(red);
-            numberRed.setFillForegroundColor(IndexedColors.ROSE.getIndex());
-            numberRed.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            textRed = red(text);
+            numberRed = red(number);
 
             total = workbook.createCellStyle();
             total.cloneStyleFrom(header);
-            totalNumber = workbook.createCellStyle();
-            totalNumber.cloneStyleFrom(header);
-            totalNumber.setDataFormat(workbook.createDataFormat().getFormat("#,##0.0"));
-            totalNumber.setAlignment(HorizontalAlignment.RIGHT);
+            totalNumber = right(header, "#,##0.0");
+            totalAbout = right(header, ABOUT);
+            totalDuration = right(header, "[h]:mm");
+
+            kpiLabel = fill(workbook.createCellStyle(), IndexedColors.LIGHT_YELLOW);
+            kpiLabel.setAlignment(HorizontalAlignment.CENTER);
+            kpiNumber = right(kpiLabel, "#,##0.0");
+            kpiNumber.setFont(font(16, true, IndexedColors.BLACK));
+            kpiNumber.setAlignment(HorizontalAlignment.CENTER);
+            kpiAbout = right(kpiNumber, ABOUT);
+            kpiAbout.setAlignment(HorizontalAlignment.CENTER);
+            kpiDuration = right(kpiNumber, "[h]:mm");
+            kpiDuration.setAlignment(HorizontalAlignment.CENTER);
+
+            note = workbook.createCellStyle();
+            note.setWrapText(true);
+            note.setVerticalAlignment(VerticalAlignment.TOP);
+        }
+
+        private Font font(int size, boolean bold, IndexedColors color) {
+            Font font = workbook.createFont();
+            font.setFontHeightInPoints((short) size);
+            font.setBold(bold);
+            font.setColor(color.getIndex());
+            return font;
+        }
+
+        private static CellStyle fill(CellStyle style, IndexedColors color) {
+            style.setFillForegroundColor(color.getIndex());
+            style.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            return style;
+        }
+
+        private CellStyle right(CellStyle base, String format) {
+            CellStyle style = workbook.createCellStyle();
+            style.cloneStyleFrom(base);
+            style.setDataFormat(workbook.createDataFormat().getFormat(format));
+            style.setAlignment(HorizontalAlignment.RIGHT);
+            return style;
+        }
+
+        private CellStyle red(CellStyle base) {
+            CellStyle style = workbook.createCellStyle();
+            style.cloneStyleFrom(base);
+            style.setFont(font(11, true, IndexedColors.DARK_RED));
+            return fill(style, IndexedColors.ROSE);
         }
     }
 
-    private static Sheet sheet(XSSFWorkbook workbook, Styles styles, String name, String heading, String info,
-            String[] columns, int[] widths) {
+    private record Column(String name, int width) {
+    }
+
+    private static Sheet sheet(XSSFWorkbook workbook, Styles styles, String name, String heading, List<String> info,
+            List<Column> columns, int headerRow) {
         Sheet sheet = workbook.createSheet(name);
-        sheet.getPrintSetup().setLandscape(true);
+        PrintSetup print = sheet.getPrintSetup();
+        print.setLandscape(true);
+        print.setPaperSize(PrintSetup.LETTER_PAPERSIZE);
         sheet.setFitToPage(true);
-        sheet.getPrintSetup().setFitWidth((short) 1);
-        sheet.getPrintSetup().setFitHeight((short) 0);
-        Row titleRow = sheet.createRow(0);
-        titleRow.setHeightInPoints(26);
-        Cell titleCell = titleRow.createCell(0);
-        titleCell.setCellValue(heading);
-        titleCell.setCellStyle(styles.title);
-        Cell infoCell = sheet.createRow(1).createCell(0);
-        infoCell.setCellValue(info);
-        infoCell.setCellStyle(styles.subtitle);
-        for (int i = 1; i < columns.length; i++) {
-            titleRow.createCell(i).setCellStyle(styles.title);
-            sheet.getRow(1).createCell(i).setCellStyle(styles.subtitle);
+        print.setFitWidth((short) 1);
+        print.setFitHeight((short) 0);
+        sheet.getFooter().setLeft("TelConHN · Informe de combustible");
+        sheet.getFooter().setRight("Página &P de &N");
+
+        int last = columns.size() - 1;
+        for (int r = 0; r <= info.size(); r++) {
+            Row row = sheet.createRow(r);
+            CellStyle style = r == 0 ? styles.title : styles.subtitle;
+            for (int i = 0; i <= last; i++) {
+                row.createCell(i).setCellStyle(style);
+            }
+            row.getCell(0).setCellValue(r == 0 ? heading : info.get(r - 1));
+            row.setHeightInPoints(r == 0 ? 30 : 17);
+            sheet.addMergedRegion(new CellRangeAddress(r, r, 0, last));
         }
-        sheet.addMergedRegion(new CellRangeAddress(0, 0, 0, columns.length - 1));
-        sheet.addMergedRegion(new CellRangeAddress(1, 1, 0, columns.length - 1));
-        Row header = sheet.createRow(3);
-        header.setHeightInPoints(30);
-        for (int i = 0; i < columns.length; i++) {
-            Cell cell = header.createCell(i);
-            cell.setCellValue(columns[i]);
-            cell.setCellStyle(styles.header);
-            sheet.setColumnWidth(i, widths[i] * 256);
+        Row header = sheet.createRow(headerRow);
+        header.setHeightInPoints(32);
+        for (int i = 0; i <= last; i++) {
+            put(header, i, columns.get(i).name(), styles.header);
+            sheet.setColumnWidth(i, columns.get(i).width() * 256);
         }
-        sheet.createFreezePane(0, 4);
+        sheet.createFreezePane(0, headerRow + 1);
+        // El encabezado sale en todas las páginas impresas.
+        sheet.setRepeatingRows(new CellRangeAddress(headerRow, headerRow, -1, -1));
         return sheet;
     }
 
@@ -186,164 +248,336 @@ public final class FuelReportExcel {
         Cell cell = row.createCell(column);
         if (value instanceof Number number) {
             cell.setCellValue(number.doubleValue());
+        } else if (value instanceof LocalDate date) {
+            cell.setCellValue(date);
+        } else if (value instanceof LocalDateTime dateTime) {
+            cell.setCellValue(dateTime);
         } else if (value != null) {
             cell.setCellValue(value.toString());
         }
         cell.setCellStyle(style);
     }
 
-    public static void write(OutputStream output, String client, String period, String generated, ZoneId zone,
+    private static void logo(XSSFWorkbook workbook, Sheet sheet, int column) throws IOException {
+        try (InputStream stream = FuelReportExcel.class.getResourceAsStream("logo.png")) {
+            if (stream == null) {
+                return;
+            }
+            int picture = workbook.addPicture(stream.readAllBytes(), Workbook.PICTURE_TYPE_PNG);
+            int margin = Units.toEMU(2);
+            int size = Units.toEMU(60);
+            XSSFClientAnchor anchor = new XSSFClientAnchor(margin, margin, margin + size, Units.toEMU(15),
+                    column, 0, column, 2);
+            anchor.setAnchorType(ClientAnchor.AnchorType.MOVE_DONT_RESIZE);
+            sheet.createDrawingPatriarch().createPicture(anchor, picture);
+        }
+    }
+
+    private static double days(long millis) {
+        return Math.round(millis / 60000.0) / 1440.0;
+    }
+
+    static String zoneLabel(ZoneId zone) {
+        return "America/Tegucigalpa".equals(zone.getId()) ? "Hora de Honduras" : "Zona horaria: " + zone.getId();
+    }
+
+    public static void write(OutputStream output, String client, Date from, Date to, Date now, ZoneId zone,
             Measure measure, List<Unit> units, Collection<FuelReportItem> items) throws IOException {
 
         String unit = unitLabel(measure);
-        DateTimeFormatter dayFormat = DateTimeFormatter.ofPattern("EEE d MMM yyyy", new Locale("es")).withZone(zone);
-        DateTimeFormatter timeFormat = DateTimeFormatter.ofPattern("HH:mm").withZone(zone);
-        DateTimeFormatter dateTimeFormat = DateTimeFormatter.ofPattern("d MMM yyyy HH:mm", new Locale("es"))
-                .withZone(zone);
-        String info = "Cliente: " + client + " · Periodo: " + period + " · Unidades: " + unit
-                + " · Generado: " + generated;
+        // Para lo que se suma entre tanques distintos un % no sirve: ahí van litros.
+        Measure flow = measure == Measure.PERCENT ? Measure.LITERS : measure;
+        String flowUnit = unitLabel(flow);
+        boolean ongoing = to.after(now);
+        String generated = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", SPANISH).withZone(zone)
+                .format(now.toInstant());
+        String who = "Cliente: " + client + "  ·  Periodo: " + period(from, to, zone)
+                + (ongoing ? " (hoy va incompleto)" : "");
+        String details = "Cantidades en " + (measure == Measure.GALLONS ? "galones" : "litros")
+                + (measure == Measure.PERCENT ? ", niveles en % del tanque" : "")
+                + "  ·  " + zoneLabel(zone) + "  ·  Generado: " + generated;
 
-        Map<Long, List<FuelReportItem>> byDevice = new LinkedHashMap<>();
-        for (Unit u : units) {
-            byDevice.put(u.deviceId(), new ArrayList<>());
+        List<LocalDate> calendar = new ArrayList<>();
+        LocalDate end = to.toInstant().minusMillis(1).atZone(zone).toLocalDate();
+        for (LocalDate day = from.toInstant().atZone(zone).toLocalDate(); !day.isAfter(end); day = day.plusDays(1)) {
+            calendar.add(day);
         }
+        Map<Long, Map<LocalDate, FuelReportItem>> byDevice = new HashMap<>();
         for (FuelReportItem item : items) {
-            byDevice.computeIfAbsent(item.getDeviceId(), k -> new ArrayList<>()).add(item);
+            byDevice.computeIfAbsent(item.getDeviceId(), k -> new LinkedHashMap<>())
+                    .put(item.getDay().toInstant().atZone(zone).toLocalDate(), item);
         }
 
         try (XSSFWorkbook workbook = new XSSFWorkbook()) {
             Styles styles = new Styles(workbook);
-
-            // Resumen
-            Sheet summary = sheet(workbook, styles, "Resumen", "Informe de combustible", info,
-                    new String[] {"Unidad", "Estado ahora", "Tiene ahora (" + unit + ")", "Gastó (" + unit + ")",
-                        "Cargó (" + unit + ")", "Pérdidas (" + unit + ")", "Horas encendido"},
-                    new int[] {28, 16, 16, 14, 14, 15, 16});
-            int r = 4;
-            double totalNow = 0;
-            double totalSpent = 0;
-            double totalLoaded = 0;
-            double totalLost = 0;
-            long totalEngine = 0;
-            for (Unit u : units) {
-                List<FuelReportItem> days = byDevice.get(u.deviceId());
-                double spent = days.stream().mapToDouble(FuelReportItem::getSpent).sum();
-                double loaded = days.stream().mapToDouble(FuelReportItem::getLoaded).sum();
-                double lost = days.stream().mapToDouble(FuelReportItem::getLost).sum();
-                long engine = days.stream().mapToLong(FuelReportItem::getEngineTime).sum();
-                boolean ignition = days.stream().anyMatch(FuelReportItem::getIgnitionKnown);
-                boolean low = u.capacity() > 0 && u.lowThreshold() > 0
-                        && u.nowLiters() / u.capacity() * 100 < u.lowThreshold();
-                boolean red = low || lost > 0;
-                Row row = summary.createRow(r++);
-                put(row, 0, u.name(), red ? styles.textRed : styles.text);
-                put(row, 1, low ? u.state() + " · bajo" : u.state(), red ? styles.textRed : styles.text);
-                put(row, 2, convert(u.nowLiters(), u.capacity(), measure), red ? styles.numberRed : styles.number);
-                put(row, 3, convert(spent, u.capacity(), measure), red ? styles.numberRed : styles.number);
-                put(row, 4, convert(loaded, u.capacity(), measure), red ? styles.numberRed : styles.number);
-                put(row, 5, convert(lost, u.capacity(), measure), red ? styles.numberRed : styles.number);
-                put(row, 6, ignition ? hours(engine) : "Sin dato", red ? styles.textRed : styles.text);
-                totalNow += u.nowLiters();
-                totalSpent += spent;
-                totalLoaded += loaded;
-                totalLost += lost;
-                totalEngine += engine;
-            }
-            if (measure != Measure.PERCENT) {
-                Row row = summary.createRow(r);
-                put(row, 0, "Total", styles.total);
-                put(row, 1, units.size() + " unidades", styles.total);
-                put(row, 2, convert(totalNow, 0, measure), styles.totalNumber);
-                put(row, 3, convert(totalSpent, 0, measure), styles.totalNumber);
-                put(row, 4, convert(totalLoaded, 0, measure), styles.totalNumber);
-                put(row, 5, convert(totalLost, 0, measure), styles.totalNumber);
-                put(row, 6, hours(totalEngine), styles.total);
-            }
-            summary.setAutoFilter(new CellRangeAddress(3, Math.max(3, r - 1), 0, 6));
-
-            // Día por día
-            Sheet daily = sheet(workbook, styles, "Día por día", "Combustible día por día", info,
-                    new String[] {"Unidad", "Día", "Inició (" + unit + ")", "Cargó (" + unit + ")",
-                        "Pérdida (" + unit + ")", "Gastó (" + unit + ")", "Cerró (" + unit + ")", "Encendió",
-                        "Apagó", "Horas encendido"},
-                    new int[] {28, 18, 13, 13, 13, 13, 13, 11, 11, 15});
-            r = 4;
-            for (Unit u : units) {
-                for (FuelReportItem day : byDevice.get(u.deviceId())) {
-                    double capacity = day.getCapacity() > 0 ? day.getCapacity() : u.capacity();
-                    boolean red = day.getLost() > 0;
-                    CellStyle t = red ? styles.textRed : styles.text;
-                    CellStyle n = red ? styles.numberRed : styles.number;
-                    List<FuelReportItem.Segment> segments = day.getSegments();
-                    Row row = daily.createRow(r++);
-                    put(row, 0, u.name(), t);
-                    put(row, 1, dayFormat.format(day.getDay().toInstant()), t);
-                    put(row, 2, convert(day.getStartFuel(), capacity, measure), n);
-                    put(row, 3, convert(day.getLoaded(), capacity, measure), n);
-                    put(row, 4, convert(day.getLost(), capacity, measure), n);
-                    put(row, 5, convert(day.getSpent(), capacity, measure), n);
-                    put(row, 6, convert(day.getEndFuel(), capacity, measure), n);
-                    if (!day.getIgnitionKnown()) {
-                        put(row, 7, "Sin dato", t);
-                        put(row, 8, "", t);
-                        put(row, 9, "", t);
-                    } else if (segments.isEmpty()) {
-                        put(row, 7, "—", t);
-                        put(row, 8, "—", t);
-                        put(row, 9, hours(0), t);
-                    } else {
-                        FuelReportItem.Segment last = segments.get(segments.size() - 1);
-                        put(row, 7, timeFormat.format(segments.get(0).getStart().toInstant()), t);
-                        put(row, 8, last.getOpen() ? "sigue" : timeFormat.format(last.getEnd().toInstant()), t);
-                        put(row, 9, hours(day.getEngineTime()), t);
-                    }
-                }
-            }
-            daily.setAutoFilter(new CellRangeAddress(3, Math.max(3, r - 1), 0, 9));
-
-            // Cargas y pérdidas
-            Sheet changes = sheet(workbook, styles, "Cargas y pérdidas", "Cargas y pérdidas", info,
-                    new String[] {"Fecha y hora", "Unidad", "Qué pasó", "Antes (" + unit + ")",
-                        "Después (" + unit + ")", "Cantidad (" + unit + ")"},
-                    new int[] {20, 28, 14, 14, 14, 15});
-            r = 4;
-            for (Unit u : units) {
-                for (FuelReportItem day : byDevice.get(u.deviceId())) {
-                    double capacity = day.getCapacity() > 0 ? day.getCapacity() : u.capacity();
-                    List<Object[]> rows = new ArrayList<>();
-                    day.getLoads().forEach(c -> rows.add(new Object[] {c, "Carga"}));
-                    day.getDrops().forEach(c -> rows.add(new Object[] {c, "Pérdida"}));
-                    rows.sort((a, b) -> ((FuelReportItem.Change) a[0]).getTime()
-                            .compareTo(((FuelReportItem.Change) b[0]).getTime()));
-                    for (Object[] entry : rows) {
-                        FuelReportItem.Change change = (FuelReportItem.Change) entry[0];
-                        boolean drop = "Pérdida".equals(entry[1]);
-                        CellStyle t = drop ? styles.textRed : styles.text;
-                        CellStyle n = drop ? styles.numberRed : styles.number;
-                        Row row = changes.createRow(r++);
-                        put(row, 0, dateTimeFormat.format(change.getTime().toInstant()), t);
-                        put(row, 1, u.name(), t);
-                        put(row, 2, entry[1], t);
-                        put(row, 3, convert(change.getBefore(), capacity, measure), n);
-                        put(row, 4, convert(change.getAfter(), capacity, measure), n);
-                        put(row, 5, convert(Math.abs(change.getAfter() - change.getBefore()), capacity, measure), n);
-                    }
-                }
-            }
-            if (r == 4) {
-                put(changes.createRow(r), 0, "Sin cargas ni pérdidas en el periodo", styles.text);
-            } else {
-                changes.setAutoFilter(new CellRangeAddress(3, r - 1, 0, 5));
-            }
-
+            List<String> info = List.of(who, details);
+            writeSummary(workbook, styles, info, unit, flowUnit, measure, flow, ongoing, units, byDevice,
+                    calendar.size());
+            writeDaily(workbook, styles, info, flowUnit, flow, zone, units, byDevice, calendar);
+            writeChanges(workbook, styles, info, flowUnit, flow, zone, units, byDevice);
             workbook.write(output);
         }
     }
 
+    private static void writeSummary(XSSFWorkbook workbook, Styles styles, List<String> info, String unit,
+            String flowUnit, Measure measure, Measure flow, boolean ongoing, List<Unit> units,
+            Map<Long, Map<LocalDate, FuelReportItem>> byDevice, int periodDays) throws IOException {
+
+        List<Column> columns = new ArrayList<>(List.of(
+                new Column("Unidad", 28), new Column("Tanque (" + flowUnit + ")", 12),
+                new Column("Trabajó (h:min)", 12),
+                new Column("Gastó (" + flowUnit + ")", 12), new Column("Cargó (" + flowUnit + ")", 12),
+                new Column("Pérdidas (" + flowUnit + ")", 12),
+                new Column((ongoing ? "Tiene (" : "Cerró (") + unit + ")", 12),
+                new Column("Días con datos", 12), new Column("Datos", 26)));
+        if (ongoing) {
+            columns.add(new Column("Estado ahora", 14));
+        }
+        columns.add(new Column("", 11)); // el logo, arriba a la derecha
+        Sheet sheet = sheet(workbook, styles, "Resumen", "Informe de combustible", info, columns, 7);
+        int logoColumn = columns.size() - 1;
+        sheet.getRow(7).removeCell(sheet.getRow(7).getCell(logoColumn));
+        logo(workbook, sheet, logoColumn);
+
+        // Las demostraciones no son combustible del cliente: solo suman si no hay otra cosa.
+        boolean onlyDemo = units.stream().allMatch(Unit::demo);
+        double totalLoaded = 0;
+        double totalUsed = 0;
+        double totalLost = 0;
+        boolean totalAbout = false;
+        long totalEngine = 0;
+        int counted = 0;
+        boolean ignition = false;
+        int r = 8;
+        for (Unit u : units) {
+            List<FuelReportItem> days = new ArrayList<>(byDevice.getOrDefault(u.deviceId(), Map.of()).values());
+            Row row = sheet.createRow(r++);
+            put(row, 0, u.demo() ? u.name() + " · demostración" : u.name(), styles.text);
+            put(row, 1, u.capacity() > 0 ? convert(u.capacity(), 0, flow) : "No se sabe", styles.number);
+            if (ongoing) {
+                put(row, 9, u.state(), styles.text);
+            }
+            put(row, 7, days.size() + " de " + periodDays, days.size() < periodDays ? styles.textRed : styles.text);
+            if (days.isEmpty()) {
+                for (int i = 2; i <= 6; i++) {
+                    put(row, i, null, styles.text);
+                }
+                put(row, 8, "Sin datos en el periodo", styles.text);
+                continue;
+            }
+            double loaded = days.stream().mapToDouble(FuelReportItem::getLoaded).sum();
+            double used = days.stream().mapToDouble(FuelReportItem::getUsed).sum();
+            double lost = days.stream().mapToDouble(FuelReportItem::getLost).sum();
+            boolean about = days.stream().anyMatch(FuelReportItem::getEstimated);
+            long engine = days.stream().mapToLong(FuelReportItem::getEngineTime).sum();
+            boolean known = days.stream().anyMatch(FuelReportItem::getIgnitionKnown);
+            double closing = days.get(days.size() - 1).getEndFuel();
+            boolean low = u.capacity() > 0 && closing / u.capacity() * 100 < u.lowThreshold();
+
+            put(row, 2, known ? days(engine) : "Sin dato", styles.duration);
+            put(row, 3, convert(used, 0, flow), about ? styles.about : styles.number);
+            put(row, 4, u.loadsKnown() || loaded > 0 ? convert(loaded, 0, flow) : NO_LOADS, styles.number);
+            put(row, 5, convert(lost, 0, flow), lost > 0 ? styles.numberRed : styles.number);
+            put(row, 6, convert(closing, u.capacity(), measure), low ? styles.numberRed : styles.number);
+            List<String> quality = new ArrayList<>();
+            if (low) {
+                quality.add("Combustible bajo");
+            }
+            if (!u.calibrated()) {
+                quality.add("Sin calibrar");
+            }
+            if (days.size() < periodDays) {
+                quality.add("Faltan días");
+            }
+            put(row, 8, quality.isEmpty() ? "Completo" : String.join(" · ", quality), styles.text);
+            row.setHeightInPoints(quality.size() > 1 ? 32 : 17);
+
+            if (onlyDemo || !u.demo()) {
+                totalLoaded += loaded;
+                totalUsed += used;
+                totalAbout |= about;
+                totalLost += lost;
+                totalEngine += engine;
+                ignition |= known;
+                counted++;
+            }
+        }
+        sheet.setAutoFilter(new CellRangeAddress(7, Math.max(7, r - 1), 0, ongoing ? 9 : 8));
+        Row total = sheet.createRow(r++);
+        for (int i = 0; i < logoColumn; i++) {
+            put(total, i, null, styles.total);
+        }
+        put(total, 0, counted < units.size() && !onlyDemo ? "Total (sin demostración)" : "Total", styles.total);
+        put(total, 2, ignition ? days(totalEngine) : "Sin dato", styles.totalDuration);
+        put(total, 3, convert(totalUsed, 0, flow), totalAbout ? styles.totalAbout : styles.totalNumber);
+        put(total, 4, convert(totalLoaded, 0, flow), styles.totalNumber);
+        put(total, 5, convert(totalLost, 0, flow), styles.totalNumber);
+
+        Row labels = sheet.createRow(4);
+        Row values = sheet.createRow(5);
+        values.setHeightInPoints(26);
+        Object[][] kpis = {
+            {"Gastó (" + flowUnit + ")", convert(totalUsed, 0, flow),
+                totalAbout ? styles.kpiAbout : styles.kpiNumber, 0, 0},
+            {"Trabajó (h:min)", ignition ? days(totalEngine) : "Sin dato", styles.kpiDuration, 1, 2},
+            {"Cargó (" + flowUnit + ")", convert(totalLoaded, 0, flow), styles.kpiNumber, 3, 4},
+            {"Pérdidas (" + flowUnit + ")", convert(totalLost, 0, flow),
+                totalLost > 0 ? centered(workbook, styles.numberRed) : styles.kpiNumber, 5, 6},
+            {"Unidades", String.valueOf(counted), styles.kpiNumber, 7, 8},
+        };
+        for (Object[] kpi : kpis) {
+            int first = (int) kpi[3];
+            int last = (int) kpi[4];
+            for (int i = first; i <= last; i++) {
+                put(labels, i, null, styles.kpiLabel);
+                put(values, i, null, (CellStyle) kpi[2]);
+            }
+            put(labels, first, kpi[0], styles.kpiLabel);
+            put(values, first, kpi[1], (CellStyle) kpi[2]);
+            if (last > first) {
+                sheet.addMergedRegion(new CellRangeAddress(4, 4, first, last));
+                sheet.addMergedRegion(new CellRangeAddress(5, 5, first, last));
+            }
+        }
+
+        if (totalAbout) {
+            Row row = sheet.createRow(r + 1);
+            put(row, 0, ABOUT_NOTE, styles.note);
+            sheet.addMergedRegion(new CellRangeAddress(r + 1, r + 1, 0, logoColumn - 1));
+        }
+    }
+
+    private static CellStyle centered(XSSFWorkbook workbook, CellStyle base) {
+        CellStyle style = workbook.createCellStyle();
+        style.cloneStyleFrom(base);
+        style.setAlignment(HorizontalAlignment.CENTER);
+        return style;
+    }
+
+    private static void writeDaily(XSSFWorkbook workbook, Styles styles, List<String> info,
+            String flowUnit, Measure flow, ZoneId zone, List<Unit> units,
+            Map<Long, Map<LocalDate, FuelReportItem>> byDevice, List<LocalDate> calendar) {
+
+        Sheet sheet = sheet(workbook, styles, "Día por día", "Combustible día por día", info, Arrays.asList(
+                new Column("Unidad", 28), new Column("Día", 18), new Column("Trabajó (h:min)", 11),
+                new Column("Gastó (" + flowUnit + ")", 11), new Column("Cargó (" + flowUnit + ")", 11),
+                new Column("Pérdida (" + flowUnit + ")", 11), new Column("Primer encendido", 11),
+                new Column("Último apagado", 11), new Column("Veces que encendió", 11),
+                new Column("Nota", 24)), 4);
+        int r = 5;
+        for (Unit u : units) {
+            Map<LocalDate, FuelReportItem> days = byDevice.getOrDefault(u.deviceId(), Map.of());
+            for (LocalDate date : calendar) {
+                Row row = sheet.createRow(r++);
+                put(row, 0, u.name(), styles.text);
+                put(row, 1, date, styles.date);
+                FuelReportItem day = days.get(date);
+                if (day == null) {
+                    for (int i = 2; i <= 8; i++) {
+                        put(row, i, null, styles.text);
+                    }
+                    put(row, 9, "Sin datos ese día", styles.text);
+                    continue;
+                }
+                List<FuelReportItem.Segment> segments = day.getSegments();
+                put(row, 3, convert(day.getUsed(), 0, flow), day.getEstimated() ? styles.about : styles.number);
+                put(row, 4, u.loadsKnown() || day.getLoaded() > 0
+                        ? convert(day.getLoaded(), 0, flow) : NO_LOADS, styles.number);
+                put(row, 5, convert(day.getLost(), 0, flow), day.getLost() > 0 ? styles.numberRed : styles.number);
+                if (!day.getIgnitionKnown()) {
+                    put(row, 2, "Sin dato", styles.text);
+                    for (int i = 6; i <= 8; i++) {
+                        put(row, i, null, styles.text);
+                    }
+                } else {
+                    put(row, 2, days(day.getEngineTime()), styles.duration);
+                    put(row, 6, segments.isEmpty() ? null
+                            : timeOfDay(segments.get(0).getStart(), zone), styles.time);
+                    put(row, 7, segments.isEmpty() ? null
+                            : lastOff(segments.get(segments.size() - 1), date, zone), styles.time);
+                    put(row, 8, segments.size(), styles.text);
+                }
+                put(row, 9, day.getLost() > 0 ? "Bajó de golpe: revisar" : null, styles.text);
+            }
+        }
+        sheet.setAutoFilter(new CellRangeAddress(4, Math.max(4, r - 1), 0, 9));
+    }
+
+    private static double timeOfDay(Date time, ZoneId zone) {
+        return time.toInstant().atZone(zone).toLocalTime().toSecondOfDay() / 86400.0;
+    }
+
+    private static Object lastOff(FuelReportItem.Segment segment, LocalDate day, ZoneId zone) {
+        if (segment.getOpen()) {
+            return "sigue";
+        }
+        if (segment.getEnd().toInstant().atZone(zone).toLocalDate().isAfter(day)) {
+            return "siguió";
+        }
+        return timeOfDay(segment.getEnd(), zone);
+    }
+
+    private static void writeChanges(XSSFWorkbook workbook, Styles styles, List<String> info,
+            String flowUnit, Measure flow, ZoneId zone, List<Unit> units,
+            Map<Long, Map<LocalDate, FuelReportItem>> byDevice) {
+
+        Sheet sheet = sheet(workbook, styles, "Cargas y pérdidas", "Cargas y pérdidas", info, List.of(
+                new Column("Fecha y hora", 22), new Column("Unidad", 28), new Column("Qué pasó", 14),
+                new Column("Cantidad (" + flowUnit + ")", 14), new Column("Nota", 50)), 4);
+        int r = 5;
+        for (Unit u : units) {
+            for (Map.Entry<LocalDate, FuelReportItem> entry
+                    : byDevice.getOrDefault(u.deviceId(), Map.of()).entrySet()) {
+                FuelReportItem day = entry.getValue();
+                r = writeKind(sheet, styles, r, u, entry.getKey(), day.getLoads(), day.getLoaded(), false, flow, zone);
+                r = writeKind(sheet, styles, r, u, entry.getKey(), day.getDrops(), day.getLost(), true, flow, zone);
+            }
+        }
+        if (r == 5) {
+            put(sheet.createRow(r), 0, "Sin cargas ni pérdidas en el periodo", styles.note);
+            sheet.addMergedRegion(new CellRangeAddress(r, r, 0, 4));
+        } else {
+            sheet.setAutoFilter(new CellRangeAddress(4, r - 1, 0, 4));
+        }
+    }
+
+    // Una fila por aviso, y otra con lo que falta para el total del día: el aviso sale al pasar el límite, no al
+    // terminar, y un cambio menor que el límite no avisa. Así esta hoja suma lo mismo que las otras dos.
+    private static int writeKind(Sheet sheet, Styles styles, int start, Unit unit, LocalDate day,
+            List<FuelReportItem.Change> changes, double total, boolean drop, Measure flow, ZoneId zone) {
+        int r = start;
+        String label = drop ? "Pérdida" : "Carga";
+        CellStyle number = drop ? styles.numberRed : styles.number;
+        CellStyle text = drop ? styles.textRed : styles.text;
+        double rest = total;
+        for (FuelReportItem.Change change : changes) {
+            double amount = Math.min(Math.abs(change.getAfter() - change.getBefore()), rest);
+            rest -= amount;
+            Row row = sheet.createRow(r++);
+            put(row, 0, change.getTime().toInstant().atZone(zone).toLocalDateTime(), styles.dateTime);
+            put(row, 1, unit.name(), styles.text);
+            put(row, 2, label, text);
+            put(row, 3, convert(amount, 0, flow), number);
+            put(row, 4, null, styles.text);
+        }
+        if (rest >= FuelReportProvider.MIN_ADJUSTED) {
+            Row row = sheet.createRow(r++);
+            put(row, 0, day, styles.date);
+            put(row, 1, unit.name(), styles.text);
+            put(row, 2, label, text);
+            put(row, 3, convert(rest, 0, flow), number);
+            put(row, 4, changes.isEmpty() ? "No llegó al límite para avisar; sin hora exacta"
+                    : "Lo que siguió después del aviso", styles.text);
+        }
+        return r;
+    }
+
     // Para mostrar el periodo en el encabezado.
     public static String period(Date from, Date to, ZoneId zone) {
-        DateTimeFormatter format = DateTimeFormatter.ofPattern("d MMM yyyy", new Locale("es")).withZone(zone);
-        return format.format(from.toInstant()) + " al " + format.format(to.toInstant().minusSeconds(1));
+        DateTimeFormatter format = DateTimeFormatter.ofPattern("d MMM yyyy", SPANISH).withZone(zone);
+        String first = format.format(from.toInstant());
+        String last = format.format(to.toInstant().minusSeconds(1));
+        return first.equals(last) ? first : first + " al " + last;
     }
 
 }

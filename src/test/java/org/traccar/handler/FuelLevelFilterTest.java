@@ -214,6 +214,71 @@ public class FuelLevelFilterTest {
         }, 0, 60, 0) <= 2, "reinicio a mitad de un robo");
     }
 
+    /** Un consumo que a mediodía cierra en 0.35, y después el sensor marca casi siempre {@code later}. */
+    private static FuelLevelFilter afterRun(double later, int restartAt, int hours) {
+        FuelLevelFilter filter = new FuelLevelFilter();
+        List<double[]> seen = new ArrayList<>();
+        for (int i = 0; i < (30 + hours) * 60; i++) {
+            boolean on = i >= 28 * 60 && i < 30 * 60;
+            double value = i < 28 * 60 ? 0.38 : on ? 0.38 - Math.round((i - 28 * 60) / 40.0) * 0.01
+                    : i < 34 * 60 ? 0.35 : i % 4 == 0 ? 0.35 : later;
+            if (i == restartAt) {
+                filter = new FuelLevelFilter(filter.saved());
+                for (double[] r : seen) {
+                    filter.settleReading((long) r[0], r[1], r[2] > 0);
+                }
+            }
+            filter.add(i * 60_000L, value, on, LITERS);
+            seen.add(new double[] {i * 60_000L, value, on ? 1 : 0});
+        }
+        return filter;
+    }
+
+    @Test
+    public void testSettlesOneStepTheDayAfter() {
+        assertEquals(0.35, afterRun(0.34, -1, 20).shown(), 1e-9); // todavía no pasó un día
+        FuelLevelFilter filter = afterRun(0.34, -1, 40);
+        assertEquals(0.34, filter.shown(), 1e-9);
+        assertEquals(3 * L_PER_STEP, filter.spent(), 0.01); // los contadores no se tocan: lo suma el informe
+        assertEquals(0, filter.lost(), 0.01);
+        assertEquals(0, filter.saved().settle().since()); // una sola vez
+        assertEquals(0.34, afterRun(0.34, 45 * 60, 40).shown(), 1e-9); // con un reinicio en medio
+        assertEquals(0.35, afterRun(0.35, -1, 40).shown(), 1e-9); // si estaba bien, no cambia
+    }
+
+    @Test
+    public void testShortRunsAreUseAndNotLoss() {
+        // 12 días con dos encendidos diarios de 10 min que gastan 0.2 pasos cada uno: ninguno se ve por sí solo.
+        for (int seed = 0; seed < SEEDS; seed++) {
+            Random random = new Random(seed);
+            double start = 0.38 + (random.nextDouble() - 0.5) * 0.01;
+            FuelLevelFilter filter = new FuelLevelFilter();
+            double level = start;
+            for (int i = 0; i < 14 * 24 * 60; i++) {
+                int minute = i % (24 * 60);
+                boolean on = i >= 2 * 24 * 60 && (minute >= 530 && minute < 540 || minute >= 1070 && minute < 1080);
+                level -= on ? 0.002 / 10 : 0;
+                double day = -0.004 * Math.cos(2 * Math.PI * (minute / 60.0 - 6) / 24);
+                double value = Math.round((level + day + random.nextGaussian() * 0.0018) * 100) / 100.0;
+                filter.add(i * 60_000L, value, on, LITERS);
+            }
+            assertEquals(0, filter.lost(), 0.01, "no es pérdida, ruido " + seed);
+            assertEquals(0, filter.loaded(), 0.01);
+            assertTrue(Math.abs(filter.shown() - level) <= 0.0151, "ruido " + seed + ": " + filter.shown() + " " + level);
+            assertTrue(filter.saved().settle().done() > 0);
+        }
+    }
+
+    @Test
+    public void testDoesNotSettleWithoutAChange() {
+        // Sin consumo ni carga, que el sensor pase el día un paso abajo es temperatura: lo mostrado no se mueve.
+        FuelLevelFilter filter = new FuelLevelFilter();
+        for (int i = 0; i < 96 * 60; i++) {
+            filter.add(i * 60_000L, i < 30 * 60 ? 0.38 : 0.37, false, LITERS);
+        }
+        assertTrue(filter.shown() == 0.38 || filter.lost() > 0, "si cambia, queda contado");
+    }
+
     @Test
     public void testShownIsAlwaysAMarkedValue() {
         FuelLevelFilter filter = new FuelLevelFilter();

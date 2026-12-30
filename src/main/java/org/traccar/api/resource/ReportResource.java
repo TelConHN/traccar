@@ -333,10 +333,11 @@ public class ReportResource extends SimpleObjectResource<Report> {
             @QueryParam("deviceId") List<Long> deviceIds,
             @QueryParam("groupId") List<Long> groupIds,
             @QueryParam("from") Date from,
-            @QueryParam("to") Date to) throws StorageException {
+            @QueryParam("to") Date to,
+            @QueryParam("timezone") String timezone) throws StorageException {
         permissionsService.checkReport(getUserId(), "fuel");
         actionLogger.report(request, getUserId(), false, "fuel", from, to, deviceIds, groupIds);
-        return fuelReportProvider.getObjects(getUserId(), deviceIds, groupIds, from, to);
+        return fuelReportProvider.getObjects(getUserId(), deviceIds, groupIds, from, to, timezone);
     }
 
     // unit: L (por defecto), gal o pct, la misma que el cliente eligió en la pantalla.
@@ -348,12 +349,13 @@ public class ReportResource extends SimpleObjectResource<Report> {
             @QueryParam("groupId") List<Long> groupIds,
             @QueryParam("from") Date from,
             @QueryParam("to") Date to,
-            @QueryParam("unit") String unit) throws StorageException {
+            @QueryParam("unit") String unit,
+            @QueryParam("timezone") String timezone) throws StorageException {
         permissionsService.checkReport(getUserId(), "fuel");
         actionLogger.report(request, getUserId(), false, "fuel", from, to, deviceIds, groupIds);
         StreamingOutput stream = output -> {
             try {
-                fuelReportProvider.getExcel(output, getUserId(), deviceIds, groupIds, from, to, unit);
+                fuelReportProvider.getExcel(output, getUserId(), deviceIds, groupIds, from, to, unit, timezone);
             } catch (StorageException e) {
                 throw new WebApplicationException(e);
             }

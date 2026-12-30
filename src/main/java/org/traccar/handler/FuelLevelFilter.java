@@ -43,6 +43,13 @@ import java.util.function.DoubleUnaryOperator;
  * <li>Un cambio chico (menos de {@link #SMALL} pasos) solo cuenta si fue brusco: la temperatura tarda media hora o más.
  * <li>Con el motor encendido lo que baja desde que arrancó se cuenta como gastado: mientras marcha, de a pasos
  * enteros que el ruido no alcanza; al apagar, con el tanque ya quieto, se cierra la cuenta.
+ * <li>Después de cada consumo, carga o pérdida se comprueba lo mostrado: el cierre se mide en minutos y la hora del día
+ * lo puede dejar un paso arriba o abajo. Pasadas 24 h ({@link #CALIBRATE}), si otro voltaje estuvo claramente más
+ * tiempo que el mostrado, se pasa a ese, una sola vez y hasta {@link #SETTLE_UNTIL}. No toca los contadores: el
+ * informe se lo suma al día en que se gastó o se cargó (FuelReportProvider). Con los datos reales de ese generador:
+ * corrige el consumo del 25 dic 2026 (0.35 a 0.34) y no cambia nada en los 15 días anteriores sin uso.
+ * <li>Un encendido corto puede gastar menos de un paso y no contar nada. También se comprueba, pero solo hacia abajo:
+ * varios seguidos suman un paso, y es gasto, no pérdida.
  * <li>Tras un apagón, lo que la temperatura pudo mover en ese tiempo no se cuenta.
  * </ul>
  *
@@ -68,11 +75,24 @@ public class FuelLevelFilter {
     static final double SHOW_HYST = 2.5;        // la temperatura mueve hasta ~1.5 pasos
     static final long WARMUP = 10 * MINUTE;
     static final long CALIBRATE = 24 * 60 * MINUTE;     // un ciclo de temperatura completo
+    static final long SETTLE_UNTIL = 3 * CALIBRATE;
+    static final long SETTLE_SEEN = 18 * 60 * MINUTE;   // cuánto de esas 24 h hay que haber visto
+    static final double SETTLE_RATIO = 1.5;
+    static final double SETTLE_MAX = 1.5;
     static final long KEEP = 3 * 60 * MINUTE;
 
     /** Lo que se guarda en cada posición para seguir igual tras un reinicio. */
     public record Saved(
-            double level, double shown, double loaded, double spent, double lost, long time, boolean calibrating) {
+            double level, double shown, double loaded, double spent, double lost, long time, boolean calibrating,
+            Settle settle) {
+    }
+
+    /**
+     * La comprobación pendiente. since: desde cuándo cuenta (0 = ninguna); run: el consumo o la carga que se comprueba;
+     * down: solo puede bajar; done: el último que se corrigió (0 = ninguno).
+     */
+    public record Settle(long since, long run, boolean down, long done) {
+        public static final Settle NONE = new Settle(0, 0, false, 0);
     }
 
     private record Reading(long time, double value) {
@@ -83,6 +103,11 @@ public class FuelLevelFilter {
     private final List<Reading> warm = new ArrayList<>();
     private final Map<Long, Integer> marks = new HashMap<>();
     private long calibrateUntil;
+    private final ArrayDeque<Reading> settle = new ArrayDeque<>();
+    private long settleSince;       // desde cuándo cuenta la comprobación pendiente; 0 = ninguna
+    private long settleRun;
+    private boolean settleDown;
+    private long settleDone;
 
     private Double level;
     private long levelTime;
@@ -130,10 +155,22 @@ public class FuelLevelFilter {
         levelTime = saved.time();
         segmentStart = saved.time();
         gapRebase = true;
+        settleSince = saved.settle().since();
+        settleRun = saved.settle().run();
+        settleDown = saved.settle().down();
+        settleDone = saved.settle().done();
+    }
+
+    /** Tras un reinicio con una comprobación pendiente: las lecturas que ya se habían visto. */
+    public void settleReading(long time, double value, boolean ignition) {
+        if (settleSince != 0 && time > settleSince && !ignition && (lastTime == null || time <= lastTime)) {
+            settle.add(new Reading(time, value));
+        }
     }
 
     public Saved saved() {
-        return level == null ? null : new Saved(level, shown, loaded, spent, lost, lastTime, calibrateUntil != 0);
+        return level == null ? null : new Saved(level, shown, loaded, spent, lost, lastTime, calibrateUntil != 0,
+                new Settle(settleSince, settleRun, settleDown, settleDone));
     }
 
     /**
@@ -298,6 +335,7 @@ public class FuelLevelFilter {
         } else {
             stableStep(time, liters);
         }
+        settleStep(time, value);
     }
 
     /** Una lectura suelta muy lejos de las anteriores no entra; tres seguidas parecidas sí (fue de verdad). */
@@ -415,6 +453,9 @@ public class FuelLevelFilter {
             // bajó más de lo que mueve el ruido
             double least = runEnd - runStart >= W ? 0.5 : MIN_EVENT;
             countRun(drop >= least ? Math.round(drop) : 0, liters);
+            if (runCounted == 0 && calibrateUntil == 0) {
+                settleShortRun();
+            }
             level = after;
             levelTime = time;
             segmentStart = runQuiet;
@@ -458,9 +499,83 @@ public class FuelLevelFilter {
         }
     }
 
+    private void settleStep(long time, double value) {
+        if (settleSince == 0) {
+            return;
+        }
+        if (time - settleSince > SETTLE_UNTIL) {
+            endSettle();
+            return;
+        }
+        if (engine(time)) {
+            return;
+        }
+        settle.add(new Reading(time, value));
+        while (settle.peekFirst().time < time - CALIBRATE) {
+            settle.pollFirst();
+        }
+        if (time - settleSince < CALIBRATE || changing || runStart != null || gapRebase) {
+            return;
+        }
+        // cuánto tiempo estuvo en cada voltaje (y no cuántas veces: a ratos reporta más seguido)
+        Map<Long, Long> spans = new HashMap<>();
+        long seen = 0;
+        Reading before = null;
+        for (Reading r : settle) {
+            if (before != null) {
+                long span = Math.min(GAP, r.time - before.time);
+                spans.merge(Math.round(before.value / STEP), span, Long::sum);
+                seen += span;
+            }
+            before = r;
+        }
+        if (seen < SETTLE_SEEN) {
+            return;
+        }
+        long now = Math.round(shown / STEP);
+        long best = now;
+        for (Map.Entry<Long, Long> e : spans.entrySet()) {
+            if (e.getValue() > spans.getOrDefault(best, 0L)) {
+                best = e.getKey();
+            }
+        }
+        if (best != now && (best < now || !settleDown) && Math.abs(best - now) <= SETTLE_MAX
+                && spans.get(best) >= SETTLE_RATIO * spans.getOrDefault(now, 0L)) {
+            shown = best * STEP;
+            settleDone = settleRun;
+            endSettle();
+        }
+    }
+
+    private void endSettle() {
+        settleSince = 0;
+        settle.clear();
+    }
+
     private void endCalibration() {
         calibrateUntil = 0;
         marks.clear();
+    }
+
+    private void startSettle() {
+        settleSince = lastTime;
+        settleRun = lastTime;
+        settleDown = false;
+        settle.clear();
+    }
+
+    /** Terminó una marcha que no llegó a contar nada: se comprueba igual, sin perder lo que ya se llevaba visto. */
+    private void settleShortRun() {
+        if (settleSince == 0) {
+            settleSince = runEnd;
+            settleRun = runEnd;
+            settleDown = true;
+        } else {
+            settleSince = Math.max(settleSince, runEnd - CALIBRATE);
+            if (settleDown) {
+                settleRun = runEnd;
+            }
+        }
     }
 
     private void begin(long time) {
@@ -545,6 +660,7 @@ public class FuelLevelFilter {
                 if (!Double.isNaN(loadedLiters) && !Double.isNaN(total)) {
                     loaded += loadedLiters;
                     spent += loadedLiters - total;
+                    startSettle();
                     shown = marked;
                 }
             } else {
@@ -585,6 +701,7 @@ public class FuelLevelFilter {
         }
         double change = after - before;
         endCalibration();
+        startSettle();
         if (change > 0) {
             loaded += change;
         } else if (running) {

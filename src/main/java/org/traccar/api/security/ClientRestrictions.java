@@ -100,6 +100,7 @@ public final class ClientRestrictions {
                     // por vehículo en el admin (Permisos en la app).
                     "sinMovimiento",
                     // Calibración del sensor de combustible (FuelSensorHandler) y avisos de combustible.
+                    "fuelPerHour",
                     "fuelSensorCurve",
                     "fuelSensorDeadZone",
                     "fuelSensorInput",

@@ -181,6 +181,36 @@ public class FuelSensorHandlerTest {
     }
 
     @Test
+    public void testRateFromTelconIsCorrectedAndSurvivesARestart() {
+        Position position = null;
+        for (int i = 0; i < 30; i++) {
+            position = frame(0.30);
+        }
+        assertFalse(position.hasAttribute(FuelSensorHandler.KEY_RATE)); // Telcon no ha puesto nada
+        device.set(FuelSensorHandler.ATTRIBUTE_PER_HOUR, 6.0);
+        position = frame(0.30);
+        assertEquals(6.0, position.getDouble(FuelSensorHandler.KEY_RATE));
+        // dos horas de trabajo, de 0.30 a 0.24 V, y tres apagado
+        for (int i = 0; i < 300; i++) {
+            Position next = new Position("startek");
+            next.setDeviceId(1);
+            next.setFixTime(new Date(START + minute++ * 60_000));
+            next.set("adc2", Math.round((0.30 - 0.06 * Math.min(i, 120) / 120) * 100) / 100.0);
+            next.set(Position.KEY_IGNITION, i < 120);
+            if (i == 200) {
+                when(cacheManager.getPosition(1L)).thenReturn(position);
+                handler = new FuelSensorHandler(cacheManager, storage);
+            }
+            handler.handlePosition(next, filtered -> { });
+            stored.add(next);
+            position = next;
+        }
+        double spent = position.getDouble(FuelSensorHandler.KEY_SPENT);
+        assertTrue(spent > 0);
+        assertEquals((6.0 * 2 + spent) / 4, position.getDouble(FuelSensorHandler.KEY_RATE), 0.2);
+    }
+
+    @Test
     public void testAboveLastPointKeepsCapacity() {
         Position position = frame(0.8);
         assertEquals(48, position.getDouble(Position.KEY_FUEL), 0.01);
