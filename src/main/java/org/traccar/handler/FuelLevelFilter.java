@@ -71,7 +71,8 @@ public class FuelLevelFilter {
     static final long KEEP = 3 * 60 * MINUTE;
 
     /** Lo que se guarda en cada posición para seguir igual tras un reinicio. */
-    public record Saved(double level, double shown, double loaded, double spent, double lost, long time) {
+    public record Saved(
+            double level, double shown, double loaded, double spent, double lost, long time, boolean calibrating) {
     }
 
     private record Reading(long time, double value) {
@@ -132,7 +133,17 @@ public class FuelLevelFilter {
     }
 
     public Saved saved() {
-        return level == null ? null : new Saved(level, shown, loaded, spent, lost, lastTime);
+        return level == null ? null : new Saved(level, shown, loaded, spent, lost, lastTime, calibrateUntil != 0);
+    }
+
+    /**
+     * Sigue los contadores de antes. Para un filtro que se rearmó leyendo las lecturas de atrás: lo de esas
+     * lecturas ya se contó (o es de antes de que existieran los contadores) y no se cuenta otra vez.
+     */
+    public void keepCounters(double loaded, double spent, double lost) {
+        this.loaded = loaded;
+        this.spent = spent;
+        this.lost = lost;
     }
 
     /** Voltaje que se muestra (uno que el sensor marcó), o null si todavía no hay. */

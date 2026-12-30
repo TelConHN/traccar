@@ -17,15 +17,21 @@ package org.traccar.handler;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.traccar.helper.model.PositionUtil;
 import org.traccar.model.Device;
 import org.traccar.model.Position;
 import org.traccar.session.cache.CacheManager;
+import org.traccar.storage.Storage;
 
 import jakarta.inject.Inject;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.DoubleUnaryOperator;
+import java.util.stream.Stream;
 
 /**
  * Litros de un sensor de combustible por altura (UL212N y similares), con la calibración que hace el panel admin.
@@ -67,8 +73,13 @@ public class FuelSensorHandler extends BasePositionHandler {
     public static final String KEY_EPISODE = "fuelEpisode";
     static final String KEY_LEVEL = "fuelSensorLevel";
     static final String KEY_SHOWN = "fuelSensorShown";
+    static final String KEY_CALIBRATING = "fuelSensorCalibrating";
+
+    /** Cuánto de atrás se lee para arrancar un filtro sin estado: un ciclo de temperatura completo. */
+    static final long HISTORY = 24 * 3_600_000L;
 
     private final CacheManager cacheManager;
+    private final Storage storage;
     private final Map<Long, FuelLevelFilter> filters = new ConcurrentHashMap<>();
     private final Map<Long, Curve> curves = new ConcurrentHashMap<>();
 
@@ -125,8 +136,9 @@ public class FuelSensorHandler extends BasePositionHandler {
     }
 
     @Inject
-    public FuelSensorHandler(CacheManager cacheManager) {
+    public FuelSensorHandler(CacheManager cacheManager, Storage storage) {
         this.cacheManager = cacheManager;
+        this.storage = storage;
     }
 
     private Curve curve(long deviceId, String source) {
@@ -145,18 +157,46 @@ public class FuelSensorHandler extends BasePositionHandler {
         }
     }
 
-    /** El filtro de la unidad; tras un reinicio sigue con lo que quedó en su última posición. */
-    private FuelLevelFilter filter(long deviceId) {
+    /**
+     * El filtro de la unidad. Tras un reinicio sigue con lo que quedó en su última posición. Si no hay nada
+     * guardado, o el filtro todavía se estaba ajustando (eso no se guarda), se arma leyendo las lecturas de
+     * las últimas 24 h: así el valor mostrado es desde el principio el que el sensor más marcó, y no el de los
+     * primeros minutos. Los contadores siguen donde iban.
+     */
+    private FuelLevelFilter filter(long deviceId, long now, String input, DoubleUnaryOperator liters) {
         return filters.computeIfAbsent(deviceId, id -> {
             Position last = cacheManager.getPosition(id);
-            if (last != null && last.hasAttribute(KEY_LEVEL) && last.hasAttribute(KEY_SHOWN)
-                    && last.getFixTime() != null) {
+            boolean saved = last != null && last.hasAttribute(KEY_LEVEL) && last.hasAttribute(KEY_SHOWN)
+                    && last.getFixTime() != null;
+            if (saved && last.hasAttribute(KEY_CALIBRATING) && !last.getBoolean(KEY_CALIBRATING)) {
                 return new FuelLevelFilter(new FuelLevelFilter.Saved(
                         last.getDouble(KEY_LEVEL), last.getDouble(KEY_SHOWN), last.getDouble(KEY_LOADED),
-                        last.getDouble(KEY_SPENT), last.getDouble(KEY_LOST), last.getFixTime().getTime()));
+                        last.getDouble(KEY_SPENT), last.getDouble(KEY_LOST), last.getFixTime().getTime(), false));
             }
-            return new FuelLevelFilter();
+            FuelLevelFilter filter = new FuelLevelFilter();
+            for (Position p : history(id, now)) {
+                if (p.hasAttribute(input)) {
+                    filter.add(time(p), p.getDouble(input), p.getBoolean(Position.KEY_IGNITION), liters);
+                }
+            }
+            if (saved) {
+                filter.keepCounters(last.getDouble(KEY_LOADED), last.getDouble(KEY_SPENT), last.getDouble(KEY_LOST));
+            } else {
+                filter.keepCounters(0, 0, 0);
+            }
+            return filter;
         });
+    }
+
+    /** Las posiciones de las últimas 24 h, de la más vieja a la más nueva (vacío si no se pueden leer). */
+    private List<Position> history(long deviceId, long now) {
+        try (Stream<Position> stream = PositionUtil.getPositionsStream(
+                storage, deviceId, new Date(now - HISTORY), new Date(now - 1), 0)) {
+            return stream.sorted(Comparator.comparing(FuelSensorHandler::time)).toList();
+        } catch (Exception e) {
+            LOGGER.warn("Device {}: no se pudieron leer las lecturas de atrás", deviceId, e);
+            return List.of();
+        }
     }
 
     private static long time(Position position) {
@@ -197,7 +237,7 @@ public class FuelSensorHandler extends BasePositionHandler {
             return height >= deadZone ? curve.liters(height) : Double.NaN;
         };
 
-        FuelLevelFilter filter = filter(position.getDeviceId());
+        FuelLevelFilter filter = filter(position.getDeviceId(), time(position), input, liters);
         FuelLevelFilter.Saved saved;
         Double shown;
         Double live;
@@ -228,6 +268,7 @@ public class FuelSensorHandler extends BasePositionHandler {
             position.set(KEY_LOST, round2(saved.lost()));
             position.set(KEY_LEVEL, Math.round(saved.level() * 100000) / 100000.0);
             position.set(KEY_SHOWN, Math.round(saved.shown() * 100000) / 100000.0);
+            position.set(KEY_CALIBRATING, saved.calibrating());
         }
         if (live != null) {
             double change = liters.applyAsDouble(live) - liters.applyAsDouble(before);
