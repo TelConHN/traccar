@@ -56,7 +56,8 @@ import java.util.Map;
 // Día por día (todos los días del periodo, también los que no tienen datos) y Cargas y pérdidas. Números, fechas y
 // horas van como valores de Excel, no como texto. En rojo solo la celda del problema.
 // El diseño es el de los demás Excel de la plataforma (traccar-web/src/common/util/excelReport.js): si cambia uno,
-// cambia el otro.
+// cambia el otro. El PDF se dibuja leyendo este archivo (traccar-web/src/reports/common/fuelPdf.js): cuenta con las
+// filas del Resumen (cifras tres filas arriba del encabezado), el encabezado repetido, el filtro y el rojo.
 public final class FuelReportExcel {
 
     public static final double LITERS_PER_GALLON = 3.785411784;
